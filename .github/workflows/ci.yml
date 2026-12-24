@@ -53,6 +53,20 @@ jobs:
         run: uv run --no-sync oddsforge all
       - name: The API is ready and the backtest still says what the README says
         run: uv run --no-sync python tests/pipeline_check.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the static demo
+        working-directory: web
+        env:
+          ODDSFORGE_CLI: ${{ github.workspace }}/backend/.venv/bin/oddsforge
+        run: npm ci && npm run demo
+      - name: The demo answers like the API
+        run: |
+          uv run --no-sync python tests/demo_cases.py "$RUNNER_TEMP/cases.json"
+          cd ../web && DEMO_CASES="$RUNNER_TEMP/cases.json" npm run test:demo
 
   web:
     runs-on: ubuntu-latest

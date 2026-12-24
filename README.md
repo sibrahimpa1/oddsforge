@@ -3,6 +3,8 @@
 A match-analysis desk for MLS and the Premier League. One model prices every market of a match, you change the
 assumptions and see what moves, and you bet fake credits to find out whether you were right.
 
+**[Live demo](https://sibrahimpa1.github.io/oddsforge/)**: runs entirely in your browser on bundled data.
+
 ![A match with a what-if: a player out, a neutral venue and fewer goals re-price every market](docs/screenshots/match.png)
 
 It runs offline on bundled public data: MLS results, closing odds and xG, Premier League results with opening and closing
@@ -55,6 +57,16 @@ cd backend && pytest -q && ruff check oddsforge tests
 python tests/pipeline_check.py         # after `oddsforge all`: the numbers in this README still hold
 ```
 
+### The static demo
+
+```bash
+cd web && npm run demo                 # after `oddsforge all`, with the backend's virtual environment active
+```
+
+This writes the site to `web/out`. The pipeline's predictions, prices and models are exported as small JSON files, and a TypeScript
+port of the engine (`web/demo`) answers the same requests the API would. CI records what the API answers to a list of what-ifs, lab
+and staking requests and one player's whole session, and fails if the port answers differently.
+
 ## How it works
 
 ```
@@ -91,6 +103,8 @@ The full report is in [`data/reports/backtest.json`](data/reports/backtest.json)
 
 ## Limits
 
+- In the live demo your player exists only in your browser, so the leaderboard shows one player. Prices are the bundled snapshot,
+  bets on upcoming matches stay open, and the match note is the template sample.
 - Free MLS data has closing prices only, so there is no closing-line value for MLS replay bets.
 - There are no dated line-ups in the free data. Players out can be tested on upcoming matches, but not backtested.
 - The clock inside each half is assumed to run evenly, and goal minutes exist only for recent MLS matches.

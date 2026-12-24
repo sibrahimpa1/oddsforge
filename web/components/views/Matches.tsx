@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { bookName, dateTime, dayLabel, MatchCard, Team } from "@/lib/api";
+import { bookName, calendarDay, dateTime, dayLabel, MatchCard, Team, matchHref } from "@/lib/api";
 import BetSlip from "../BetSlip";
 import Board from "../Board";
 import Fixtures from "../Fixtures";
@@ -10,6 +10,7 @@ import { Seg, State, useApi } from "../ui";
 
 type Upcoming = {
   upcoming: MatchCard[];
+  prices_from: string | null;
   recent_results: { id: number; kickoff: string; home: Team; away: Team; score: string }[];
 };
 
@@ -31,7 +32,7 @@ export default function Matches() {
         {top ? (
           <>
             Expected goals, {dateTime(top.kickoff)}{" "}
-            <Link href={`/match/${top.id}`} className="link ml-2">
+            <Link href={matchHref(top.id)} className="link ml-2">
               Open match
             </Link>
           </>
@@ -54,6 +55,7 @@ export default function Matches() {
             {all.length > 0 && (
               <span className="small soft">
                 {books.length > 0 && `Filled prices: ${books.map(bookName).join(", ")}. `}Outlined: house price.
+                {load.data?.prices_from && ` Prices from ${calendarDay(load.data.prices_from.slice(0, 10))}.`}
               </span>
             )}
           </div>
@@ -73,7 +75,7 @@ export default function Matches() {
               <ul className="grid gap-x-10 sm:grid-cols-2">
                 {load.data.recent_results.map((r) => (
                   <li key={r.id} className="flex justify-between gap-4 border-t border-seat py-2">
-                    <Link href={`/match/${r.id}`} className="hover:underline">
+                    <Link href={matchHref(r.id)} className="hover:underline">
                       {r.home.short} <b className="font-semibold">{r.score.replace("-", " : ")}</b> {r.away.short}
                     </Link>
                     <span className="soft small">{dayLabel(r.kickoff)}</span>

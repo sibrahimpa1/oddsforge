@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { delta, money, pct, signed } from "@/lib/api";
+import { delta, money, pct, plainPath, signed } from "@/lib/api";
 import Board from "./Board";
 import { useApp } from "./Providers";
 
@@ -13,7 +13,7 @@ const TABS = [
 ] as const;
 
 export default function Account({ title, children }: { title: string; children: React.ReactNode }) {
-  const path = usePathname();
+  const path = plainPath(usePathname());
   const { me } = useApp();
   const profit = me ? me.bankroll - me.starting_bankroll : 0;
   const clv = me?.replay.clv;

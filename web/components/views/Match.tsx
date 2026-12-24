@@ -1,6 +1,5 @@
 "use client";
 
-import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { api, dateTime, Inputs, MatchCard, NO_CHANGE, post, Scenario, stage } from "@/lib/api";
 import BetSlip from "../BetSlip";
@@ -31,8 +30,7 @@ export type Detail = MatchCard & {
   half_time?: [number, number] | null;
 };
 
-export default function Match() {
-  const { id } = useParams<{ id: string }>();
+export default function Match({ id }: { id: string }) {
   const load = useApi<Detail>(`/api/matches/${id}`);
   const [view, setView] = useState<"prices" | "inplay" | "background">("prices");
   const [inputs, setInputs] = useState<Inputs>(NO_CHANGE);

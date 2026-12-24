@@ -1,4 +1,6 @@
 export const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+/** Set in the static build: requests are answered in the browser, see demo/server.ts. */
+export const DEMO = !!process.env.NEXT_PUBLIC_DEMO;
 export const SOURCE = "https://github.com/sibrahimpa1/oddsforge";
 
 export const requestKey = () =>
@@ -110,7 +112,9 @@ export async function api<T = any>(path: string, init?: RequestInit): Promise<T>
   const t = token();
   let res: Response;
   try {
-    res = await fetch(`${API}${path}`, {
+    // the unused side of this is dropped at build time
+    const ask = process.env.NEXT_PUBLIC_DEMO ? (await import("@/demo/server")).respond : (p: string, i: RequestInit) => fetch(`${API}${p}`, i);
+    res = await ask(path, {
       ...init,
       headers: {
         ...(init?.body ? { "Content-Type": "application/json" } : {}),
@@ -121,7 +125,7 @@ export async function api<T = any>(path: string, init?: RequestInit): Promise<T>
     });
   } catch (e) {
     if ((e as Error).name === "AbortError") throw e;
-    throw new ApiError(0, "The server does not answer");
+    throw new ApiError(0, DEMO ? "The data did not load" : "The server does not answer");
   }
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
@@ -136,6 +140,11 @@ export async function api<T = any>(path: string, init?: RequestInit): Promise<T>
 }
 export const post = <T = any>(path: string, body: unknown = {}, init?: RequestInit) =>
   api<T>(path, { method: "POST", body: JSON.stringify(body), ...init });
+
+/** GitHub Pages can't serve a page per match number, so the static build has one page and a query. */
+export const matchHref = (id: number) => (DEMO ? `/match?id=${id}` : `/match/${id}`);
+/** The path without the slash a static host adds. */
+export const plainPath = (path: string) => path.replace(/(.)\/$/, "$1");
 
 const minus = (s: string) => s.replace("-", "\u2212");
 export const pct = (x: number | null | undefined, d = 0) => (x == null ? "–" : minus(`${(x * 100).toFixed(d)}%`));

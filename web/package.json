@@ -6,7 +6,9 @@
     "dev": "next dev --turbopack",
     "build": "next build --turbopack",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "demo": "node scripts/demo.mjs",
+    "test:demo": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test demo/parity.test.ts"
   },
   "dependencies": {
     "next": "15.5.31",

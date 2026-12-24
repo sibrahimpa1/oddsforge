@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { bookName, dayLabel, MatchCard, pick, SIDES, signed, stage, time } from "@/lib/api";
+import { bookName, dayLabel, MatchCard, pick, SIDES, signed, stage, time, matchHref } from "@/lib/api";
 import { useApp } from "./Providers";
 import { ProbBar } from "./ui";
 
@@ -58,7 +58,7 @@ function Fixture({ m }: { m: MatchCard }) {
     <li className="fixture">
       <span className="when soft">{time(m.kickoff)}</span>
       <div className="teams">
-        <Link href={`/match/${m.id}`} className="font-semibold">
+        <Link href={matchHref(m.id)} className="font-semibold">
           {m.home.short} <span className="soft font-normal">{m.score ? `${m.score.home} : ${m.score.away}` : "v"}</span> {m.away.short}
         </Link>
         {m.stage && stage(m.stage) && <div className="small soft">{stage(m.stage)}</div>}

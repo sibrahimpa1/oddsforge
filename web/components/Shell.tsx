@@ -1,21 +1,14 @@
-import type { Metadata } from "next";
 import { Barlow, Barlow_Condensed } from "next/font/google";
 import Link from "next/link";
-import Providers from "@/components/Providers";
-import { SOURCE } from "@/lib/api";
-import "./globals.css";
+import Providers from "./Providers";
+import ResetDemo from "./ResetDemo";
+import { DEMO, SOURCE } from "@/lib/api";
+import "@/app/globals.css";
 
 const body = Barlow({ variable: "--font-body", subsets: ["latin"], weight: ["400", "500", "600", "700"] });
 const score = Barlow_Condensed({ variable: "--font-score", subsets: ["latin"], weight: ["500", "600", "700"] });
 
-export const metadata: Metadata = {
-  title: { default: "OddsForge", template: "%s | OddsForge" },
-  description: "Match analysis for MLS and the Premier League: price every market from one model, change the assumptions, bet fake credits.",
-};
-
-export const dynamic = "force-dynamic"; // each response carries its own script nonce
-
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default function Shell({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={`${body.variable} ${score.variable}`}>
       <body className="antialiased">
@@ -29,6 +22,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             <a className="link" href={SOURCE}>
               Source on GitHub
             </a>
+            {DEMO && <ResetDemo />}
           </footer>
         </Providers>
       </body>

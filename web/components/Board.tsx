@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { money, SOURCE } from "@/lib/api";
+import { money, plainPath, SOURCE } from "@/lib/api";
 import { useApp } from "./Providers";
 
 const PLACES = [
@@ -18,7 +18,7 @@ type Side = { name: string; note?: string; value: string };
 
 /** The scoreboard every page opens with: two sides, their numbers, and one line under them. */
 export default function Board({ title, left, right, children }: { title: string; left: Side; right: Side; children?: React.ReactNode }) {
-  const path = usePathname();
+  const path = plainPath(usePathname());
   const { me, ready, withPlayer } = useApp();
   return (
     <header className="board">

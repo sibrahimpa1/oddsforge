@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { delta, money, pct, pick, signed } from "@/lib/api";
+import { delta, money, pct, pick, signed, matchHref } from "@/lib/api";
 import Account from "../Account";
 import { AXIS, TIP } from "../chart";
 import { ModeStats, useApp } from "../Providers";
@@ -141,7 +141,7 @@ export default function Bets() {
                       {b.legs.map((l) => (
                         <div key={l.match_id}>
                           <b className="font-semibold">{pick(l.market, l.selection, l.line, l.home, l.away)}</b>{" "}
-                          <Link href={`/match/${l.match_id}`} className="soft hover:underline">
+                          <Link href={matchHref(l.match_id)} className="soft hover:underline">
                             {l.home} {l.score ? l.score.replace("-", " : ") : "v"} {l.away}
                           </Link>
                         </div>
@@ -193,7 +193,7 @@ export default function Bets() {
                   {calls.data.rows.map((r) => (
                     <tr key={r.match_id}>
                       <td>
-                        <Link href={`/match/${r.match_id}`} className="hover:underline">
+                        <Link href={matchHref(r.match_id)} className="hover:underline">
                           {r.home} {r.score.replace("-", " : ")} {r.away}
                         </Link>
                       </td>
