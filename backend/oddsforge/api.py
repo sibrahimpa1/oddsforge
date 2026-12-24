@@ -202,7 +202,7 @@ def upcoming(s: Session = Depends(db), user: User | None = Depends(maybe_user)):
             Match.status.in_(["scheduled", "live"]),
             Match.kickoff >= now - timedelta(hours=3),
         )
-        .order_by(Match.kickoff)
+        .order_by(Match.kickoff, Match.id)
         .limit(40)
     ).all()
     return {
@@ -217,6 +217,10 @@ def upcoming(s: Session = Depends(db), user: User | None = Depends(maybe_user)):
             }
             for m in latest_results(s)
         ],
+        # set when the clock is pinned to the bundled data, so nobody takes old prices for live ones
+        "prices_from": snap.isoformat() + "Z"
+        if settings.clock == "snapshot" and (snap := snapshot_time(s))
+        else None,
     }
 
 
@@ -225,7 +229,7 @@ def replay_seasons(league: League = "MLS", s: Session = Depends(db)):
     rows = s.execute(
         select(Match.season, func.count())
         .join(Prediction, Prediction.match_id == Match.id)
-        .where(Match.league == league, Prediction.model == MODEL_FOR[league])
+        .where(Match.league == league, Match.status == "final", Prediction.model == MODEL_FOR[league])
         .group_by(Match.season)
         .order_by(Match.season.desc())
     ).all()
@@ -244,8 +248,13 @@ def replay_matchdays(
     ms = s.scalars(
         select(Match)
         .join(Prediction, Prediction.match_id == Match.id)
-        .where(Match.league == league, Match.season == season, Prediction.model == MODEL_FOR[league])
-        .order_by(Match.kickoff)
+        .where(
+            Match.league == league,
+            Match.season == season,
+            Match.status == "final",  # fixtures get a prediction too, but there is nothing to replay
+            Prediction.model == MODEL_FOR[league],
+        )
+        .order_by(Match.kickoff, Match.id)
     ).all()
     public = {m.id for m in latest_results(s)}
     days: dict[str, list[int]] = {}
@@ -274,11 +283,12 @@ def replay_day(
         .join(Prediction, Prediction.match_id == Match.id)
         .where(
             Match.league == league,
+            Match.status == "final",
             Prediction.model == MODEL_FOR[league],
             Match.kickoff >= start - timedelta(hours=12),
             Match.kickoff <= start + timedelta(hours=40),
         )
-        .order_by(Match.kickoff)
+        .order_by(Match.kickoff, Match.id)
     ).all()
     ms = [m for m in ms if local_day(m) == day]
     model = desk.model_for(s, user, league)

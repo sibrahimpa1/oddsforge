@@ -82,7 +82,7 @@ def _table(league: str, stamp: tuple) -> pd.DataFrame:
         return haversine_km(a.lat, a.lon, b.lat, b.lon) if a and b else np.nan
 
     df["km"] = [km(r) for r in df.itertuples()] if league == "MLS" else np.nan
-    return df.sort_values("kickoff")
+    return df.sort_index().sort_values("kickoff", kind="stable")
 
 
 def table(s: Session, league: str) -> pd.DataFrame:

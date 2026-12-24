@@ -34,7 +34,7 @@ def accuracy(P: np.ndarray, y: np.ndarray) -> float:
 
 def reliability(p: np.ndarray, hit: np.ndarray, bins: int = 10) -> list[dict]:
     """Reliability curve with equal-count bins (equal-width bins leave the tails nearly empty)."""
-    order = np.argsort(p)
+    order = np.argsort(p, kind="stable")  # equal prices fall in the same bin on every machine
     out = []
     for chunk in np.array_split(order, bins):
         if len(chunk) == 0:

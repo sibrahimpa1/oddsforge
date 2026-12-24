@@ -1,9 +1,10 @@
-"""Command line: `oddsforge fetch | load | backtest | refresh | serve | all`."""
+"""Command line: `oddsforge fetch | load | backtest | refresh | serve | demo | all`."""
 
 from __future__ import annotations
 
 import argparse
 import logging
+from pathlib import Path
 
 
 def main() -> None:
@@ -17,6 +18,8 @@ def main() -> None:
     sv = sub.add_parser("serve", help="run the API")
     sv.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to accept other machines")
     sv.add_argument("--port", type=int, default=8000)
+    dm = sub.add_parser("demo", help="write the data files of the static demo")
+    dm.add_argument("out", type=Path)
     a = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -43,6 +46,10 @@ def main() -> None:
 
         load_all()
         run_all()
+    elif a.cmd == "demo":
+        from .demo import export
+
+        export(a.out)
     elif a.cmd == "serve":
         import uvicorn
 

@@ -236,6 +236,15 @@ def test_results_on_the_front_page_are_revealed_for_everyone_and_cannot_be_repla
     assert not x.json()["blind"]
 
 
+def test_replay_only_offers_matches_that_were_played(client):  # noqa: F811
+    _, day = _new(days=-40)
+    _, ahead = _new(status="scheduled", days=3)
+    days = client.get("/api/replay/matchdays?season=2025").json()
+    assert [d["day"] for d in days] == [day]
+    assert client.get("/api/replay/seasons").json() == [{"season": "2025", "matches": 1}]
+    assert client.get(f"/api/replay/day?day={ahead}").json()["matches"] == []
+
+
 # ---------------------------------------------------------------- challengers
 
 

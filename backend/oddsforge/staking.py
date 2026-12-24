@@ -51,7 +51,7 @@ def _candidates(league: str, model: str, market: str, book: str, timing: str, st
                     Match.home_goals.is_not(None),
                     Match.season >= HOLDOUT_FROM[league],
                 )
-                .order_by(Match.kickoff)
+                .order_by(Match.kickoff, Match.id)
             ).all(),
             columns=["id", "season", "kickoff", "hg", "ag", "lh", "la", "rho", "p_home", "p_draw", "p_away"],
         )
@@ -153,7 +153,7 @@ def simulate(
             b = b[b.season <= season_to]
     if len(b) < 30:
         return {"bets": int(len(b)), "enough": False}
-    b = b.sort_values("kickoff").copy()
+    b = b.sort_values("kickoff", kind="stable").copy()
     dates = pd.to_datetime(b.kickoff).dt.date
     b["day"] = pd.factorize(dates)[0]
     ev, price = b.ev.to_numpy(float), b.price.to_numpy(float)
