@@ -414,6 +414,19 @@ def test_simulation_is_repeatable_and_a_stop_limits_the_loss():
     assert staking.simulate(_cands(0.0, n=20), **RULE) == {"bets": 20, "enough": False}
 
 
+@pytest.mark.parametrize(
+    "size, bets, limit", [(0.02, 5, 0.1), (0.01, 10, 0.1), (0.05, 6, 0.3), (0.02, 25, 0.5)]
+)
+def test_a_fall_of_exactly_the_limit_is_not_over_it(size, bets, limit):
+    lost = _cands(0.0).assign(
+        factor=0.0, kickoff=lambda b: pd.date_range("2021-01-01", periods=len(b), tz="UTC")
+    )
+    rule = {**RULE, "staking": "flat", "size": size, "horizon": bets}
+    assert staking.simulate(lost, **{**rule, "dd_limit": limit})["outlook"]["over_limit"] == 0
+    assert staking.simulate(lost, **{**rule, "dd_limit": limit - 0.001})["outlook"]["over_limit"] == 1
+    assert staking.simulate(lost, **{**rule, "stop": limit})["outlook"]["stopped"] == 1
+
+
 def test_stakes_on_one_day_are_scaled_to_the_daily_cap():
     b = pd.DataFrame({"day": [0, 0, 1], "factor": [0.0, 0.0, 2.0]})
     r = staking.day_returns(b, np.array([0.1, 0.1, 0.05]), day_cap=0.1)

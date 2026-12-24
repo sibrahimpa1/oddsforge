@@ -121,6 +121,8 @@ function dayReturns(bets: Bet[], day: number[], n: number, stakes: number[], cap
   return out;
 }
 
+const EPS = 1e-9; // a fall of exactly the limit is not over it, whatever the last bit says
+
 /** One bankroll path from 1. `keep` sees the bankroll after each day; returns the end and the drawdown. */
 function path(ret: Float64Array, days: number, day: (i: number) => number, compound: boolean, stop: number | null, keep?: (i: number, bank: number) => void) {
   let [bank, peak, worst, gains, over] = [1, 1, 0, 0, false];
@@ -131,7 +133,7 @@ function path(ret: Float64Array, days: number, day: (i: number) => number, compo
       if (bank > peak) peak = bank;
       const down = 1 - bank / peak;
       if (down > worst) worst = down;
-      if ((stop && bank <= peak * (1 - stop)) || (!compound && bank <= 0)) over = true;
+      if ((stop && bank <= peak * (1 - stop + EPS)) || (!compound && bank <= 0)) over = true;
     }
     keep?.(i, bank);
   }
@@ -200,7 +202,7 @@ export async function staking(body: Partial<Rule>, inCharge: string | null) {
       ends[j] = x.bank;
       falls[j] = x.worst;
     });
-    const risk = share(falls, (x) => x > r.dd_limit);
+    const risk = share(falls, (x) => x > r.dd_limit + EPS);
     const median = percentile(ends.slice().sort(), 50);
     if (risk <= RISK && median > 1) best = fraction;
     return { fraction, median, risk };
@@ -227,7 +229,7 @@ export async function staking(body: Partial<Rule>, inCharge: string | null) {
     history: {
       final: history.bank,
       max_drawdown: history.worst,
-      stopped: !!r.stop && history.worst >= r.stop,
+      stopped: !!r.stop && history.worst >= r.stop - EPS,
       curve: dates.flatMap((t, i) => ((i % step === 0 && i < dates.length - 1) || i === dates.length - 1 ? [{ t, bank: curve[i] }] : [])),
     },
     outlook: {
@@ -237,12 +239,12 @@ export async function staking(body: Partial<Rule>, inCharge: string | null) {
         { bets: 0, p5: 1, p25: 1, p50: 1, p75: 1, p95: 1 },
         ...points.map((d) => ({ bets: round((d + 1) * perDay), ...bands(d) })),
       ],
-      loss: share(final, (x) => x < 1),
+      loss: share(final, (x) => x < 1 - EPS),
       median: percentile(final, 50),
       drawdown_median: percentile(drops, 50),
       drawdown_p95: percentile(drops, 95),
-      over_limit: share(worst, (x) => x > r.dd_limit),
-      stopped: r.stop ? share(worst, (x) => x >= r.stop! - 1e-9) : null,
+      over_limit: share(worst, (x) => x > r.dd_limit + EPS),
+      stopped: r.stop ? share(worst, (x) => x >= r.stop! - EPS) : null,
     },
     sizes,
     best_fraction: best,

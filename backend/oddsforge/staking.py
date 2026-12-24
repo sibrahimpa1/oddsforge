@@ -99,6 +99,9 @@ def day_returns(bets: pd.DataFrame, stakes: np.ndarray, day_cap: float) -> np.nd
     return np.bincount(day, stakes * scale[day] * (bets["factor"].to_numpy(float) - 1), n)
 
 
+EPS = 1e-9  # a fall of exactly the limit is not over it, whatever the last bit says
+
+
 def _paths(ret: np.ndarray, idx: np.ndarray, compound: bool, stop: float | None) -> np.ndarray:
     """Bankroll paths (start = 1), rows are days. A path that hits the stop stays where it is."""
     r = ret[idx]
@@ -107,7 +110,7 @@ def _paths(ret: np.ndarray, idx: np.ndarray, compound: bool, stop: float | None)
         bank = np.where(np.minimum.accumulate(bank, axis=0) <= 0, 0.0, bank)
     if stop:
         peak = np.maximum(np.maximum.accumulate(bank, axis=0), 1.0)
-        hit = bank <= peak * (1 - stop)
+        hit = bank <= peak * (1 - stop + EPS)
         first = np.where(hit.any(axis=0), hit.argmax(axis=0), len(r))
         rows = np.minimum(np.arange(len(r))[:, None], np.minimum(first, len(r) - 1)[None, :])
         bank = np.take_along_axis(bank, rows, axis=0)
@@ -184,7 +187,7 @@ def simulate(
     sizes, best = [], 0.0
     for f in FRACTIONS:
         fb = _paths(day_returns(b, kelly(ev, price, f, cap), day_cap), idx, True, None)
-        risk, median = float((drawdown(fb) > dd_limit).mean()), float(np.median(fb[-1]))
+        risk, median = float((drawdown(fb) > dd_limit + EPS).mean()), float(np.median(fb[-1]))
         sizes.append({"fraction": f, "median": median, "risk": risk})
         if risk <= RISK and median > 1:
             best = f
@@ -213,7 +216,7 @@ def simulate(
         "history": {
             "final": float(hist[-1]),
             "max_drawdown": float(drawdown(hist[:, None])[0]),
-            "stopped": bool(stop and drawdown(hist[:, None])[0] >= stop),
+            "stopped": bool(stop and drawdown(hist[:, None])[0] >= stop - EPS),
             "curve": [
                 {"t": first[i].isoformat(), "bank": float(hist[i])}
                 for i in [*range(0, n_days - 1, step), n_days - 1]
@@ -223,12 +226,12 @@ def simulate(
             "horizon": int(round(days * per_day)),
             "paths": PATHS,
             "fan": fan,
-            "loss": float((final < 1).mean()),
+            "loss": float((final < 1 - EPS).mean()),
             "median": float(np.median(final)),
             "drawdown_median": float(np.median(dd)),
             "drawdown_p95": float(np.percentile(dd, 95)),
-            "over_limit": float((dd > dd_limit).mean()),
-            "stopped": float((dd >= stop - 1e-9).mean()) if stop else None,
+            "over_limit": float((dd > dd_limit + EPS).mean()),
+            "stopped": float((dd >= stop - EPS).mean()) if stop else None,
         },
         "sizes": sizes,
         "best_fraction": best,
