@@ -120,6 +120,16 @@ def _mode_for(m: Match) -> str:
     return "replay" if m.status == "final" else "live"
 
 
+def line_move(m: Match, board: dict) -> dict | None:
+    """How far each result moved from the opening price taken to the close, as a chance without the margin."""
+    moved = {
+        r["selection"]: (closing_prob(m, "1x2", r["selection"], None), r["fair_prob"]) for r in board["1x2"]
+    }
+    if replay_timing(m) != "open" or not moved or any(c is None for c, _ in moved.values()):
+        return None
+    return {k: c - o for k, (c, o) in moved.items()}
+
+
 def match_card(s: Session, m: Match, mode: str, reveal: bool, model: str | None = None) -> dict:
     pred = prediction(s, m, mode, model=model)
     board = price_board(m, mode, s)
@@ -150,6 +160,7 @@ def match_card(s: Session, m: Match, mode: str, reveal: bool, model: str | None 
         else None,
         "prices_1x2": {r["selection"]: {"price": r["price"], "book": r["book"]} for r in board["1x2"]},
         "markets_available": [k for k, v in board.items() if v],
+        "moved": line_move(m, board) if reveal and mode == "replay" else None,
         "best_value": best,
     }
 

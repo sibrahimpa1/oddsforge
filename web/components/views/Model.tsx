@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { CartesianGrid, ComposedChart, ErrorBar, Line, ReferenceLine, ResponsiveContainer, Scatter, Tooltip, XAxis, YAxis } from "recharts";
 import { dateTime, delta, pct, post, Side, signed, whole } from "@/lib/api";
-import Board from "../Board";
-import { AXIS, TIP } from "../chart";
+import Icon from "../Icon";
+import Page from "../Page";
+import Plot, { Legend } from "../Plot";
 import { useApp } from "../Providers";
-import { Pick, Seg, State, useApi } from "../ui";
+import { Chip, Edge, Pick, Seg, State, useApi } from "../ui";
 
 type League = "MLS" | "EPL";
 type Desk = {
@@ -27,45 +27,33 @@ type Lab = {
   champion_vs_market?: Ci;
 };
 type Gates = { pass: boolean; checks: { key: string; label: string; pass: boolean; detail: string }[] };
-const COLORS = { champion: "var(--color-board)", challenger: "var(--color-away)", market: "var(--color-ink)" };
-const ci = (d: Ci) => `${delta(d.delta, 4)} (${delta(d.lo, 4)} to ${delta(d.hi, 4)})`;
+const COLORS = { champion: "var(--color-home)", challenger: "var(--color-away)", market: "#e2e8f0" };
+const SPLIT: Record<string, string> = { season: "season", favourite: "favourite's chance", month: "month", stage: "stage", travel: "away travel" };
 
 function Reliability({ lab, series, outcome }: { lab: Lab; series: [string, string, string][]; outcome: Side }) {
+  const layers = series.map(([key, name, color], i) => ({
+    name,
+    color,
+    kind: "dots" as const,
+    width: i ? 1.5 : 2.5,
+    // one set of error bars is enough to judge the size of the noise
+    points: lab.models[key].reliability[outcome].map((b): [number, number, number?, number?] => (i ? [b.pred, b.obs] : [b.pred, b.obs, b.lo, b.hi])),
+  }));
+  const top = Math.ceil(Math.max(...layers.flatMap((l) => l.points.map((q) => Math.max(q[0], q[1])))) * 10 + 0.5) / 10;
   return (
-    <div className="h-80">
-      <ResponsiveContainer>
-        <ComposedChart margin={{ top: 8, right: 12, bottom: 20, left: 0 }}>
-          <CartesianGrid stroke="var(--color-seat)" />
-          <XAxis
-            type="number"
-            dataKey="pred"
-            domain={[0, "auto"]}
-            tickFormatter={(v) => pct(v)}
-            label={{ value: "Predicted", position: "insideBottom", offset: -12, fill: "var(--color-soft)", fontSize: 13 }}
-            {...AXIS}
-          />
-          <YAxis
-            type="number"
-            domain={[0, "auto"]}
-            tickFormatter={(v) => pct(v)}
-            label={{ value: "Happened", angle: -90, position: "insideLeft", offset: 10, fill: "var(--color-soft)", fontSize: 13 }}
-            {...AXIS}
-          />
-          <Tooltip {...TIP} formatter={(v: any) => pct(v, 1)} labelFormatter={() => ""} />
-          <ReferenceLine segment={[{ x: 0, y: 0 }, { x: 0.8, y: 0.8 }]} stroke="var(--color-draw)" strokeDasharray="4 4" ifOverflow="hidden" />
-          {series.map(([key, name, color], i) => {
-            const data = lab.models[key].reliability[outcome].map((b) => ({ ...b, err: [b.obs - b.lo, b.hi - b.obs] }));
-            return i === 0 ? (
-              <Scatter key={key} name={name} data={data} dataKey="obs" fill={color} isAnimationActive={false} line={{ stroke: color, strokeWidth: 2 }}>
-                <ErrorBar dataKey="err" direction="y" width={4} stroke={color} strokeOpacity={0.7} />
-              </Scatter>
-            ) : (
-              <Scatter key={key} name={name} data={data} dataKey="obs" fill={color} isAnimationActive={false} line={{ stroke: color, strokeWidth: 1.5 }} />
-            );
-          })}
-        </ComposedChart>
-      </ResponsiveContainer>
-    </div>
+    <Plot
+      label="Predicted chance against how often it happened"
+      height={330}
+      x={[0, top]}
+      y={[0, top]}
+      fx={(v) => pct(v)}
+      fy={(v) => pct(v)}
+      diagonal
+      layers={layers}
+      axes={["Predicted", "Happened"]}
+      tipTitle={() => "Predicted, happened"}
+      tipValue={(q) => `${pct(q[0], 1)}, ${pct(q[1], 1)}`}
+    />
   );
 }
 
@@ -112,16 +100,81 @@ function Compare({ league, desk, reload }: { league: League; desk: Desk; reload:
     [rival, name(rival), COLORS.challenger],
     ["market", "Pinnacle close", COLORS.market],
   ];
+  const passed = gates.data?.checks.filter((c) => c.pass).length ?? 0;
+  const champion = ok && lab.models[desk.model];
   return (
-    <div className="grid gap-10">
-      <div className="flex flex-wrap items-end gap-4">
-        <Pick label="Compare with" value={rival} onChange={setPicked}>
-          {others.map((m) => (
-            <option key={m.key} value={m.key}>
-              {m.name}
-            </option>
-          ))}
-        </Pick>
+    <>
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <section className="card hero flex flex-col">
+          <span className="badge self-start">In charge</span>
+          <h2 className="mt-3.5 text-[22px]! leading-tight">{name(desk.model)}</h2>
+          {champion && (
+            <>
+              <p className="mt-5">Log-loss over {whole(lab.n)} matches, lower is better</p>
+              <p className="text-[38px] font-semibold leading-tight tracking-tight">{champion.log_loss.toFixed(4)}</p>
+              <dl className="mt-5 grid gap-2">
+                {series.slice(1).map(([k, n]) => (
+                  <div key={k} className="flex items-center justify-between gap-3 rounded-[14px] bg-black/20 px-4 py-3">
+                    <dt>{n}</dt>
+                    <dd className="flex items-baseline gap-3">
+                      <b className="text-[16px]">{lab.models[k].log_loss.toFixed(4)}</b>
+                      <span className="w-14 text-right">{delta(lab.models[k].log_loss - champion.log_loss, 4)}</span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          )}
+          <div className="mt-auto pt-5">
+            {desk.can_roll_back && (
+              <button className="btn" disabled={busy} onClick={() => act("rollback")}>
+                <Icon name="undo" size={16} /> Roll back
+              </button>
+            )}
+          </div>
+        </section>
+        <section className="card flush">
+          <div className="card-head">
+            <Chip icon="compare">Challenger</Chip>
+            {gates.data && (
+              <span className={`badge ${gates.data.pass ? "good" : "bad"}`}>
+                {passed} of {gates.data.checks.length} checks passed
+              </span>
+            )}
+            <button className="btn go sm end" disabled={busy || !gates.data?.pass} onClick={() => withPlayer(() => act("promote"))}>
+              Promote
+            </button>
+          </div>
+          <div className="border-b border-line px-6 py-4">
+            <Pick label="Compare with" value={rival} onChange={setPicked}>
+              {others.map((m) => (
+                <option key={m.key} value={m.key}>
+                  {m.name}
+                </option>
+              ))}
+            </Pick>
+          </div>
+          {!gates.data || gates.err ? <State load={gates} what="the checks" /> : null}
+          {gates.data && (
+            <ul className="list">
+              {gates.data.checks.map((c) => (
+                <li key={c.key}>
+                  <span className={c.pass ? "text-good" : "text-bad"}>
+                    <Icon name={c.pass ? "pass" : "fail"} size={20} />
+                    <span className="sr-only">{c.pass ? "Pass" : "Fail"}</span>
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    {c.label}
+                    <span className="sub">{c.detail.replace(/(^|[ (])-/g, "$1\u2212")}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      <section className="card grid grid-cols-2 gap-4 sm:grid-cols-3">
         <Pick label="From" value={from || lab?.from || ""} onChange={(v) => (setFrom(v), setOnly(null))}>
           {(lab?.seasons ?? []).map((s) => (
             <option key={s}>{s}</option>
@@ -132,40 +185,47 @@ function Compare({ league, desk, reload }: { league: League; desk: Desk; reload:
             <option key={s}>{s}</option>
           ))}
         </Pick>
-        <Pick label="Split by" value={segment} onChange={(v) => (setSegment(v), setOnly(null))}>
-          <option value="season">Season</option>
-          <option value="favourite">Favourite&apos;s chance</option>
-          <option value="month">Month</option>
-          {league === "MLS" && <option value="stage">Stage</option>}
-          {league === "MLS" && <option value="travel">Away travel</option>}
-        </Pick>
-      </div>
-      <State load={load} what="the comparison" />
+        <div className="max-sm:col-span-2">
+          <Pick label="Split by" value={segment} onChange={(v) => (setSegment(v), setOnly(null))}>
+            <option value="season">Season</option>
+            <option value="favourite">Favourite&apos;s chance</option>
+            <option value="month">Month</option>
+            {league === "MLS" && <option value="stage">Stage</option>}
+            {league === "MLS" && <option value="travel">Away travel</option>}
+          </Pick>
+        </div>
+      </section>
+      {!lab || load.err ? <State load={load} what="the comparison" height={420} /> : null}
       {lab && (
-        <div className="grid gap-x-12 gap-y-10 lg:grid-cols-2">
-          <section className="min-w-0">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-              <h2>Predicted and happened{only && `, ${lab.segments.find((s) => s.key === only)?.name ?? only}`}</h2>
-              <Seg
-                label="Outcome"
-                value={outcome}
-                onChange={setOutcome}
-                options={[
-                  ["home", "Home"],
-                  ["draw", "Draw"],
-                  ["away", "Away"],
-                ]}
-              />
+        <div className="grid items-start gap-5 xl:grid-cols-2">
+          <section className="card flush fold">
+            <div className="card-head">
+              <Chip icon="chart">Predicted and happened</Chip>
+              {only && <span className="badge accent">{lab.segments.find((s) => s.key === only)?.name ?? only}</span>}
+              <div className="end">
+                <Seg
+                  label="Outcome"
+                  value={outcome}
+                  onChange={setOutcome}
+                  options={[
+                    ["home", "Home"],
+                    ["draw", "Draw"],
+                    ["away", "Away"],
+                  ]}
+                />
+              </div>
             </div>
             {ok ? (
               <>
-                <Reliability lab={lab} series={series} outcome={outcome} />
-                <table className="mt-4">
+                <div className="p-5">
+                  <Reliability lab={lab} series={series} outcome={outcome} />
+                </div>
+                <table className="border-t border-line">
                   <thead>
                     <tr>
                       <th>{whole(lab.n)} matches</th>
                       <th className="num">Log-loss</th>
-                      <th className="num">Brier</th>
+                      <th className="num wide-only">Brier</th>
                       <th className="num">Calibration error</th>
                     </tr>
                   </thead>
@@ -173,11 +233,13 @@ function Compare({ league, desk, reload }: { league: League; desk: Desk; reload:
                     {series.map(([k, n, c]) => (
                       <tr key={k}>
                         <td>
-                          <i className="key" style={{ background: c }} />
-                          {n}
+                          <span className="flex items-center gap-2.5">
+                            <i className="dot" style={{ background: c }} />
+                            {n}
+                          </span>
                         </td>
                         <td className="num font-semibold">{lab.models[k].log_loss.toFixed(4)}</td>
-                        <td className="num">{lab.models[k].brier.toFixed(4)}</td>
+                        <td className="num wide-only">{lab.models[k].brier.toFixed(4)}</td>
                         <td className="num">{lab.models[k].ece.toFixed(3)}</td>
                       </tr>
                     ))}
@@ -185,86 +247,86 @@ function Compare({ league, desk, reload }: { league: League; desk: Desk; reload:
                 </table>
               </>
             ) : (
-              <p>{lab.n} matches are too few to judge a model.</p>
+              <p className="px-6 py-8">{lab.n} matches are too few to judge a model.</p>
             )}
           </section>
-          <section className="min-w-0">
-            <h2 className="mb-3">Log-loss by {({ season: "season", favourite: "favourite's chance", month: "month", stage: "stage", travel: "away travel" } as any)[segment]}</h2>
-            <table>
-              <thead>
-                <tr>
-                  <th>Matches</th>
-                  <th className="num">{name(desk.model)}</th>
-                  <th className="num">{name(rival)}</th>
-                  <th className="num">Market</th>
-                </tr>
-              </thead>
-              <tbody>
-                {lab.segments.map((s) => {
-                  const clear = s.hi < 0 || s.lo > 0;
-                  return (
-                    <tr key={s.key} className={only === s.key ? "bg-seat" : ""}>
-                      <td>
-                        <button className="link text-left" aria-pressed={only === s.key} disabled={s.small} onClick={() => setOnly(only === s.key ? null : s.key)}>
-                          {s.name}
-                        </button>{" "}
-                        <span className="soft small">{s.n}</span>
-                      </td>
-                      <td className={`num ${clear && s.delta > 0 ? "font-semibold text-up" : ""}`}>{s.champion.toFixed(3)}</td>
-                      <td className={`num ${clear && s.delta < 0 ? "font-semibold text-up" : ""}`}>{s.challenger.toFixed(3)}</td>
-                      <td className="num soft">{s.market.toFixed(3)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            <p className="small soft mt-3">Lower is better. Green marks a difference that chance does not explain (95%).</p>
-          </section>
-          <section className="side-panel lg:col-span-2">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <h2>Put {name(rival)} in charge</h2>
-              <div className="flex gap-3">
-                {desk.can_roll_back && (
-                  <button className="btn" disabled={busy} onClick={() => act("rollback")}>
-                    Roll back
-                  </button>
-                )}
-                <button className="btn go" disabled={busy || !gates.data?.pass} onClick={() => withPlayer(() => act("promote"))}>
-                  Promote
-                </button>
+          <div className="grid min-w-0 gap-5">
+            <section className="card flush fold">
+              <div className="card-head">
+                <Chip icon="layers">Log-loss by {SPLIT[segment]}</Chip>
               </div>
-            </div>
-            <State load={gates} what="the checks" />
-            {gates.data && (
-              <ul className="mt-3">
-                {gates.data.checks.map((c) => (
-                  <li key={c.key} className="grid grid-cols-[56px_minmax(0,1fr)] gap-x-3 border-t border-seat py-2 sm:grid-cols-[56px_minmax(0,1fr)_auto]">
-                    <span className={`font-semibold ${c.pass ? "text-up" : "text-down"}`}>{c.pass ? "Pass" : "Fail"}</span>
-                    <span>{c.label}</span>
-                    <span className="soft max-sm:col-start-2">{c.detail.replace(/(^|[ (])-/g, "$1\u2212")}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
+              <div className="border-b border-line px-6 py-3">
+                <Legend items={series.map(([, n, c]) => [n, c])} />
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Matches</th>
+                    <th className="wide-only w-[28%]">
+                      <span className="sr-only">Log-loss marks</span>
+                    </th>
+                    <th className="num">In charge</th>
+                    <th className="num">Challenger</th>
+                    <th className="num">Market</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lab.segments.map((s) => {
+                    const clear = s.hi < 0 || s.lo > 0;
+                    const all = lab.segments.flatMap((q) => [q.champion, q.challenger, q.market]);
+                    const [lo, hi] = [Math.min(...all), Math.max(...all)];
+                    const mark = (v: number, color: string) => <i className="absolute top-0 size-2.5 -translate-x-1/2 rounded-full" style={{ left: `${((v - lo) / (hi - lo || 1)) * 100}%`, background: color }} />;
+                    return (
+                      <tr key={s.key} className={only === s.key ? "bg-soft" : ""}>
+                        <td className="py-2!">
+                          <button
+                            className="min-h-9 text-left font-medium hover:text-accent disabled:cursor-default disabled:text-muted"
+                            aria-pressed={only === s.key}
+                            disabled={s.small}
+                            onClick={() => setOnly(only === s.key ? null : s.key)}
+                          >
+                            {s.name}
+                            <span className="sub">{s.n} matches</span>
+                          </button>
+                        </td>
+                        <td className="wide-only" aria-hidden>
+                          <span className="relative mx-1.5 block h-2.5 before:absolute before:inset-x-0 before:top-1 before:h-0.5 before:rounded-full before:bg-lift">
+                            {mark(s.market, COLORS.market)}
+                            {mark(s.challenger, COLORS.challenger)}
+                            {mark(s.champion, COLORS.champion)}
+                          </span>
+                        </td>
+                        <td className="num">{clear && s.delta > 0 ? <span className="badge good">{s.champion.toFixed(3)}</span> : s.champion.toFixed(3)}</td>
+                        <td className="num">{clear && s.delta < 0 ? <span className="badge good">{s.challenger.toFixed(3)}</span> : s.challenger.toFixed(3)}</td>
+                        <td className="num text-muted">{s.market.toFixed(3)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <p className="border-t border-line px-6 py-3 text-[12px] text-muted">Green marks a difference that chance does not explain (95%).</p>
+            </section>
             {desk.history.length > 0 && (
-              <>
-                <h3 className="mb-1 mt-5">History</h3>
-                <ul>
+              <section className="card flush">
+                <div className="card-head">
+                  <Chip icon="replay">History</Chip>
+                </div>
+                <ul className="list">
                   {desk.history.slice(0, 6).map((h, i) => (
-                    <li key={i} className="flex justify-between gap-4 border-t border-seat py-2">
-                      <span>
-                        {h.action === "promote" ? "Promoted" : "Rolled back to"} {name(h.model)}
+                    <li key={i}>
+                      <span className="min-w-0 flex-1">
+                        {h.action === "promote" ? "Promoted" : "Rolled back to"} <b>{name(h.model)}</b>
                       </span>
-                      <span className="soft small">{dateTime(h.at)}</span>
+                      <span className="text-[12px] text-muted">{dateTime(h.at)}</span>
                     </li>
                   ))}
                 </ul>
-              </>
+              </section>
             )}
-          </section>
+          </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -276,45 +338,58 @@ function Backtest({ league }: { league: League }) {
   const audit = r.mls.leakage_audit;
   const ht = r.epl.inplay.scores;
   const clean = (n: string) => n.replace(/^EPL /, "").replace(" model:", ",").replace(" pooled:", " blended,").replace(", CLV vs Pinnacle close", "").replace(">=", "at least");
+  // every rule on one scale, so the bars and their intervals can be compared
+  const [lo, hi] = [Math.min(...bets.map((b) => b.roi_ci95[0]), 0), Math.max(...bets.map((b) => b.roi_ci95[1]), 0)];
+  const at = (v: number) => `${((v - lo) / (hi - lo)) * 100}%`;
   return (
-    <div className="grid gap-10">
-      <section>
-        <h2 className="mb-3">Betting on the holdout seasons</h2>
-        <div className="scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Rule</th>
-                <th className="num">Bets</th>
-                <th className="num wide-only">Expected</th>
-                <th className="num">Return</th>
-                <th className="num wide-only">95% interval</th>
-                {league === "EPL" && <th className="num">Beat the close</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {bets.map((b) => (
-                <tr key={b.strategy.name}>
-                  <td>{clean(b.strategy.name)}</td>
-                  <td className="num">{whole(b.bets)}</td>
-                  <td className="num wide-only">{signed(b.avg_model_ev)}</td>
-                  <td className="num font-semibold">{signed(b.roi)}</td>
-                  <td className="num wide-only">
-                    {signed(b.roi_ci95[0])} to {signed(b.roi_ci95[1])}
-                  </td>
-                  {league === "EPL" && <td className="num">{pct(b.clv_positive_share)}</td>}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <>
+      <section className="card flush fold">
+        <div className="card-head">
+          <Chip icon="coins">Betting on the holdout seasons</Chip>
         </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Rule</th>
+              <th className="num wide-only">Expected</th>
+              <th className="wide-only w-[30%] text-center!">95% interval</th>
+              <th className="num">Return</th>
+              {league === "EPL" && <th className="num">Beat the close</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {bets.map((b) => (
+              <tr key={b.strategy.name}>
+                <td>
+                  <b>{clean(b.strategy.name)}</b>
+                  <span className="sub">{whole(b.bets)} bets</span>
+                </td>
+                <td className="num wide-only text-muted">{signed(b.avg_model_ev)}</td>
+                <td className="wide-only">
+                  <span className="sr-only">
+                    {signed(b.roi_ci95[0])} to {signed(b.roi_ci95[1])}
+                  </span>
+                  <span className="relative block h-3" aria-hidden title={`${signed(b.roi_ci95[0])} to ${signed(b.roi_ci95[1])}`}>
+                    <i className="absolute -inset-y-2 border-l border-dashed border-draw" style={{ left: at(0) }} />
+                    <i className="absolute inset-y-1 rounded-full bg-home/40" style={{ left: at(b.roi_ci95[0]), right: `calc(100% - ${at(b.roi_ci95[1])})` }} />
+                    <i className="absolute inset-y-0 size-3 -translate-x-1/2 rounded-full bg-home" style={{ left: at(b.roi) }} />
+                  </span>
+                </td>
+                <td className="num">
+                  <Edge v={b.roi}>{signed(b.roi)}</Edge>
+                </td>
+                {league === "EPL" && <td className="num">{pct(b.clv_positive_share)}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </section>
-      <div className="grid gap-x-12 gap-y-10 lg:grid-cols-2">
+      <section className="card flush fold">
+        <div className="card-head">
+          <Chip icon={league === "MLS" ? "warn" : "clock"}>{league === "MLS" ? "The same model with a leak" : "In-play model at half-time"}</Chip>
+        </div>
         {league === "MLS" ? (
           <table>
-            <caption className="mb-2 text-left">
-              <h2>The same model with a leak</h2>
-            </caption>
             <thead>
               <tr>
                 <th>Ratings fitted on</th>
@@ -328,18 +403,17 @@ function Backtest({ league }: { league: League }) {
                 ["The season being tested", audit.in_sample_leak],
               ].map(([k, v]: any) => (
                 <tr key={k}>
-                  <td>{k}</td>
+                  <td className="font-medium">{k}</td>
                   <td className="num">{(v.log_loss ?? v.metrics?.log_loss)?.toFixed(4) ?? "–"}</td>
-                  <td className="num font-semibold">{signed(v.betting.roi)}</td>
+                  <td className="num">
+                    <Edge v={v.betting.roi}>{signed(v.betting.roi)}</Edge>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         ) : (
           <table>
-            <caption className="mb-2 text-left">
-              <h2>In-play model at half-time</h2>
-            </caption>
             <thead>
               <tr>
                 <th>Price from</th>
@@ -353,15 +427,15 @@ function Backtest({ league }: { league: League }) {
                 ["Score, clock and who leads", ht.with_score_state],
               ].map(([k, v]: any) => (
                 <tr key={k}>
-                  <td>{k}</td>
+                  <td className="font-medium">{k}</td>
                   <td className="num font-semibold">{v.log_loss.toFixed(4)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-      </div>
-    </div>
+      </section>
+    </>
   );
 }
 
@@ -371,19 +445,11 @@ export default function Model() {
   const [view, setView] = useState<"compare" | "backtest">("compare");
   const desk = useApi<Desk>(ready ? `/api/desk/${league}` : null, me?.name);
   const d = desk.data && desk.data.model.startsWith(league.toLowerCase()) ? desk.data : null;
-  const top = useApi<Lab>(d ? `/api/lab/${league}?champion=${d.model}&challenger=${d.model}` : null);
-  const t = d && top.data?.models[d.model] ? top.data : null;
   return (
-    <>
-      <Board
-        title="Model"
-        left={{ name: d?.models.find((m) => m.key === d.model)?.name ?? "Model", note: "In charge", value: t && d ? t.models[d.model].log_loss.toFixed(3) : "–" }}
-        right={{ name: "Pinnacle close", note: "The market", value: t ? t.models.market.log_loss.toFixed(3) : "–" }}
-      >
-        {t ? `Log-loss over ${whole(t.n)} matches, ${t.from} to ${t.to}. Lower wins.` : "\u00a0"}
-      </Board>
-      <main id="main" className="wrap pt-6">
-        <div className="mb-6 flex flex-wrap gap-4">
+    <Page
+      title="Model"
+      actions={
+        <>
           <Seg
             label="League"
             value={league}
@@ -402,9 +468,10 @@ export default function Model() {
               ["backtest", "Backtest"],
             ]}
           />
-        </div>
-        {!d ? <State load={desk} what="the model" /> : view === "compare" ? <Compare key={league} league={league} desk={d} reload={desk.reload} /> : <Backtest league={league} />}
-      </main>
-    </>
+        </>
+      }
+    >
+      {!d ? <State load={desk} what="the model" height={320} /> : view === "compare" ? <Compare key={league} league={league} desk={d} reload={desk.reload} /> : <Backtest league={league} />}
+    </Page>
   );
 }

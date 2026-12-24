@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { delta, money, pct, plainPath, signed } from "@/lib/api";
-import Board from "./Board";
+import Page from "./Page";
 import { useApp } from "./Providers";
+import { Kpi } from "./ui";
 
 const TABS = [
   ["/bets", "My bets"],
@@ -15,39 +16,37 @@ const TABS = [
 export default function Account({ title, children }: { title: string; children: React.ReactNode }) {
   const path = plainPath(usePathname());
   const { me } = useApp();
-  const profit = me ? me.bankroll - me.starting_bankroll : 0;
+  const profit = me ? me.live.profit + me.replay.profit : 0;
   const clv = me?.replay.clv;
+  const settled = me ? me.live.settled + me.replay.settled : 0;
+  const won = me ? me.live.won + me.replay.won : 0;
   return (
-    <>
-      <Board
-        title={title}
-        left={{ name: "Bankroll", value: me ? Math.round(me.bankroll).toLocaleString("en-GB") : "–" }}
-        right={{ name: "Profit", value: me ? delta(profit, 0) : "–" }}
-      >
-        {me && (me.live.settled + me.replay.settled > 0) ? (
-          <>
-            Return {signed((me.live.profit + me.replay.profit) / Math.max(me.live.staked + me.replay.staked, 1e-9))}
-            {clv && clv.n >= 10 && `, ${pct(clv.beat)} of ${clv.n} bets beat the closing line`}
-          </>
-        ) : (
-          `Fake credits${me ? `, ${money(me.stake_limit)} most per bet` : ""}`
-        )}
-      </Board>
-      <main id="main" className="wrap max-w-[1040px] pt-6">
-        <nav aria-label="Bets" className="mb-6 flex flex-wrap gap-x-6 gap-y-2">
+    <Page
+      title={title}
+      actions={
+        <nav aria-label="Bets" className="seg">
           {TABS.map(([href, label]) => (
-            <Link
-              key={href}
-              href={href}
-              aria-current={path === href ? "page" : undefined}
-              className={path === href ? "font-semibold text-lamp" : "link soft"}
-            >
+            <Link key={href} href={href} aria-current={path === href ? "page" : undefined}>
               {label}
             </Link>
           ))}
         </nav>
-        {children}
-      </main>
-    </>
+      }
+    >
+      {me && (
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <Kpi label="Bankroll" value={money(me.bankroll)} />
+          <Kpi label="Profit" value={delta(profit)} color={profit < 0 ? "var(--color-bad)" : "var(--color-good)"} />
+          <Kpi
+            label="Return"
+            value={settled ? signed((me.live.profit + me.replay.profit) / Math.max(me.live.staked + me.replay.staked, 1e-9)) : "–"}
+            note={settled > 0 && `${won} of ${settled} won`}
+            color="var(--color-draw)"
+          />
+          <Kpi label="Beat the close" value={clv?.n ? pct(clv.beat) : "–"} note={!!clv?.n && `${clv.n} ${clv.n === 1 ? "bet" : "bets"}`} color="var(--color-away)" />
+        </div>
+      )}
+      {children}
+    </Page>
   );
 }

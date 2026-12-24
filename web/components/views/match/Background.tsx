@@ -2,6 +2,7 @@
 
 import { Fragment, useState } from "react";
 import { calendarDay, pct, post, signed } from "@/lib/api";
+import { Chip, Crest } from "../../ui";
 import type { Detail } from "../Match";
 
 const FACTOR: Record<string, string> = {
@@ -26,107 +27,75 @@ function Scores({ m, model }: { m: Detail; model: any }) {
   const grid: number[][] = model.ladder.matrix;
   const max = Math.max(...grid.flat());
   return (
-    <section>
-      <h2 className="mb-3">Correct score</h2>
-      <div className="scroll">
-        <table className="w-auto text-[13px]">
-          <caption className="soft mb-2 text-left">
-            {m.home.short} down, {m.away.short} across
-          </caption>
-          <thead>
-            <tr>
-              <th aria-label={`${m.home.short} goals`} />
-              {grid[0].map((_, j) => (
-                <th key={j} className="text-center">
-                  {j}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {grid.map((row, i) => (
-              <tr key={i}>
-                <th scope="row" className="pr-3">
-                  {i}
-                </th>
-                {row.map((x, j) => {
-                  const s = x / max;
-                  const light = s < 0.6; // two ramps with a gap, so the figures stay readable on every cell
-                  return (
-                    <td
-                      key={j}
-                      className="min-w-11 px-1 text-center"
-                      style={{
-                        border: "1px solid var(--color-night)",
-                        background: `color-mix(in oklab, var(--color-board) ${Math.round(light ? s * 75 : s * 50 + 50)}%, var(--color-stand))`,
-                        color: light ? "var(--color-ink)" : "var(--color-night)",
-                      }}
-                    >
-                      {x < 0.0005 ? "" : (x * 100).toFixed(1)}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+    <section className="card">
+      <div className="card-head">
+        <Chip icon="target">Correct score</Chip>
+        <span className="end text-[12px] text-muted">
+          {m.home.short} down, {m.away.short} across
+        </span>
+      </div>
+      <div className="grid gap-1 text-center text-[13px]" style={{ gridTemplateColumns: `20px repeat(${grid[0].length}, minmax(0, 1fr))` }}>
+        <span />
+        {grid[0].map((_, j) => (
+          <span key={j} className="text-[12px] text-muted">
+            {j}
+          </span>
+        ))}
+        {grid.map((row, i) => (
+          <Fragment key={i}>
+            <span className="self-center text-[12px] text-muted">{i}</span>
+            {row.map((x, j) => {
+              const s = x / max;
+              const light = s < 0.6; // two ramps with a gap, so the figures stay readable on every cell
+              return (
+                <span
+                  key={j}
+                  title={`${i} : ${j}, ${pct(x, 1)}`}
+                  className="grid h-10 place-items-center rounded-lg"
+                  style={{
+                    background: `color-mix(in oklab, ${light ? "#c2410c" : "var(--color-home)"} ${Math.round(light ? s * 100 : s * 50 + 50)}%, var(--color-well))`,
+                    color: light ? "var(--color-ink)" : "#1b0c03",
+                  }}
+                >
+                  {x < 0.0005 ? "" : (x * 100).toFixed(1)}
+                </span>
+              );
+            })}
+          </Fragment>
+        ))}
       </div>
     </section>
   );
 }
 
-function Form({ m }: { m: Detail }) {
+const RESULT: Record<string, string> = { W: "good", L: "bad", D: "" };
+
+function Form({ m, side }: { m: Detail; side: "home" | "away" }) {
   return (
-    <section>
-      <h2 className="mb-3">Last matches</h2>
-      <div className="grid gap-x-10 gap-y-6 sm:grid-cols-2">
-        {(["home", "away"] as const).map((s) => (
-          <table key={s}>
-            <thead>
-              <tr>
-                <th>{m[s].short}</th>
-                <th className="num">Score</th>
-                <th className="num">xG</th>
-              </tr>
-            </thead>
-            <tbody>
-              {m.form[s].map((f, i) => (
-                <tr key={i}>
-                  <td>
-                    {f.venue === "H" ? "v" : "at"} {f.opponent}
-                  </td>
-                  <td className={`num ${f.result === "W" ? "font-semibold" : ""}`}>
-                    {f.gf} : {f.ga}
-                  </td>
-                  <td className="num soft">{f.xgf != null ? `${f.xgf.toFixed(1)} : ${f.xga.toFixed(1)}` : "–"}</td>
-                </tr>
-              ))}
-              {!m.form[s].length && (
-                <tr>
-                  <td colSpan={3} className="soft">
-                    No earlier matches
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        ))}
+    <section className="card flush fold">
+      <div className="card-head">
+        <Crest t={m[side]} size={30} />
+        <h2>{m[side].short}, last matches</h2>
       </div>
-      {m.h2h.length > 0 && (
-        <>
-          <h3 className="mb-1 mt-6">Head to head</h3>
-          <ul>
-            {m.h2h.map((h, i) => (
-              <li key={i} className="flex justify-between gap-4 border-t border-seat py-2">
-                <span>
-                  {h.home} <b className="font-semibold">{h.score.replace("-", " : ")}</b> {h.away}
-                </span>
-                <span className="soft small">{calendarDay(h.date)}</span>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+      <ul className="list">
+        {m.form[side].map((f, i) => (
+          <li key={i}>
+            <span className={`badge w-8 justify-center px-0! ${RESULT[f.result]}`}>{f.result}</span>
+            <span className="min-w-0 flex-1 truncate">
+              {f.venue === "H" ? "v" : "at"} {f.opponent}
+            </span>
+            {f.xgf != null && (
+              <span className="text-[12px] text-muted">
+                {f.xgf.toFixed(1)} : {f.xga.toFixed(1)} xG
+              </span>
+            )}
+            <b className="w-10 text-right">
+              {f.gf} : {f.ga}
+            </b>
+          </li>
+        ))}
+        {!m.form[side].length && <li className="text-muted">No earlier matches</li>}
+      </ul>
     </section>
   );
 }
@@ -152,34 +121,55 @@ export default function Background({ m, model, absent }: { m: Detail; model: any
   };
   const l = model.ladder;
   return (
-    <div className="grid gap-x-12 gap-y-10 xl:grid-cols-2">
+    <div className="grid items-start gap-5 lg:grid-cols-2">
       <Scores m={m} model={model} />
-      <section>
-        <h2 className="mb-3">Other markets</h2>
-        <table>
-          <tbody>
-            {[
-              ["Both teams score", l.btts.yes],
-              [`${m.home.short} or draw`, l.double_chance["1X"]],
-              [`${m.away.short} or draw`, l.double_chance.X2],
-              [`${m.home.short}, draw no bet`, l.dnb.home],
-              [`${m.away.short}, draw no bet`, l.dnb.away],
-            ].map(([k, v]) => (
-              <tr key={k}>
-                <td>{k}</td>
-                <td className="num font-semibold">{pct(v)}</td>
-                <td className="num">{(1 / v).toFixed(2)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <section className="card flush">
+        <div className="card-head">
+          <Chip icon="layers">Other markets</Chip>
+        </div>
+        <ul className="list">
+          {[
+            ["Both teams score", l.btts.yes],
+            [`${m.home.short} or draw`, l.double_chance["1X"]],
+            [`${m.away.short} or draw`, l.double_chance.X2],
+            [`${m.home.short}, draw no bet`, l.dnb.home],
+            [`${m.away.short}, draw no bet`, l.dnb.away],
+          ].map(([k, v]) => (
+            <li key={k}>
+              <span className="min-w-0 flex-1">{k}</span>
+              <span className="h-1.5 w-20 overflow-hidden rounded-full bg-lift" aria-hidden>
+                <i className="block h-full rounded-full bg-home" style={{ width: pct(v) }} />
+              </span>
+              <b className="w-10 text-right">{pct(v)}</b>
+              <span className="w-10 text-right text-muted">{(1 / v).toFixed(2)}</span>
+            </li>
+          ))}
+        </ul>
       </section>
-      <div className="xl:col-span-2">
-        <Form m={m} />
-      </div>
+      <Form m={m} side="home" />
+      <Form m={m} side="away" />
+      {m.h2h.length > 0 && (
+        <section className="card flush">
+          <div className="card-head">
+            <Chip icon="replay">Head to head</Chip>
+          </div>
+          <ul className="list">
+            {m.h2h.map((h, i) => (
+              <li key={i}>
+                <span className="min-w-0 flex-1">
+                  {h.home} <b className="px-1">{h.score.replace("-", " : ")}</b> {h.away}
+                </span>
+                <span className="text-[12px] text-muted">{calendarDay(h.date)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {effects.length > 0 && (
-        <section>
-          <h2 className="mb-3">Effect on goals</h2>
+        <section className="card flush fold">
+          <div className="card-head">
+            <Chip icon="trend">Effect on goals</Chip>
+          </div>
           <table>
             <thead>
               <tr>
@@ -200,19 +190,19 @@ export default function Background({ m, model, absent }: { m: Detail; model: any
           </table>
         </section>
       )}
-      <section>
-        <h2 className="mb-3">Match note</h2>
+      <section className="card">
+        <div className="card-head mb-3!">
+          <Chip icon="note">Match note</Chip>
+          {note && note.source !== "claude" && <span className="badge end">Sample note, filled in from a template</span>}
+        </div>
         {note ? (
-          <Fragment>
-            {note.source !== "claude" && <p className="small soft mb-2">Sample note, filled in from a template</p>}
-            <div className="max-w-prose whitespace-pre-line">{note.text}</div>
-          </Fragment>
+          <div className="max-w-prose whitespace-pre-line leading-relaxed">{note.text}</div>
         ) : (
           <button className="btn" onClick={write} disabled={busy}>
             {busy ? "Writing" : "Write a note"}
           </button>
         )}
-        <p role="alert" className="mt-2 text-down empty:hidden">
+        <p role="alert" className="mt-2 text-bad empty:hidden">
           {err}
         </p>
       </section>

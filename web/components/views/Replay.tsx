@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 import { calendarDay, MatchCard, money, post } from "@/lib/api";
 import BetSlip from "../BetSlip";
-import Board from "../Board";
 import Fixtures from "../Fixtures";
+import Icon from "../Icon";
+import Page from "../Page";
 import { useApp } from "../Providers";
 import { Pick, Seg, State, useApi } from "../ui";
 
@@ -68,86 +69,112 @@ export default function Replay() {
   };
   const next = list.slice(at + 1).find((d) => !d.revealed);
 
+  const move = (d?: Day) => d && setDay(d.day);
+  const busiest = Math.max(...list.map((d) => d.matches), 1);
+
   return (
-    <>
-      <Board
-        title="Replay a matchday"
-        left={{ name: "Home teams", value: goals ? goals.home.toFixed(revealed ? 0 : 1) : "–" }}
-        right={{ name: "Away teams", value: goals ? goals.away.toFixed(revealed ? 0 : 1) : "–" }}
-      >
-        {shown && `${revealed ? "Goals scored" : "Expected goals"}, ${calendarDay(shown.day)}`}
-      </Board>
-      <main id="main" className="wrap with-slip pt-6">
-        <div>
-          <div className="mb-6 flex flex-wrap items-end gap-4">
-            <Seg
-              label="League"
-              value={league}
-              onChange={(l) => {
-                setLeague(l);
-                setDay("");
-                setSeason("");
-              }}
-              options={[
-                ["MLS", "MLS"],
-                ["EPL", "Premier League"],
-              ]}
-            />
-            <Pick
-              label="Season"
-              value={season}
-              onChange={(v) => {
-                setSeason(v);
-                setDay("");
-              }}
-            >
-              {(seasons.data ?? []).map((s) => (
-                <option key={s.season}>{s.season}</option>
-              ))}
-            </Pick>
-            <Pick label="Matchday" value={day} onChange={setDay}>
-              {list.map((d) => (
-                <option key={d.day} value={d.day}>
-                  {calendarDay(d.day)}, {d.matches} {d.matches === 1 ? "match" : "matches"}
-                  {d.revealed ? ", played" : ""}
-                </option>
-              ))}
-            </Pick>
-            <div className="flex gap-2">
-              <button className="btn" disabled={at <= 0} onClick={() => setDay(list[at - 1].day)}>
-                Previous
-              </button>
-              <button className="btn" disabled={at < 0 || at >= list.length - 1} onClick={() => setDay(list[at + 1].day)}>
-                Next
-              </button>
-            </div>
-            <div className="ml-auto max-[760px]:ml-0">
-              {revealed ? (
-                next && (
-                  <button className="btn go" onClick={() => setDay(next.day)}>
-                    Next unplayed
-                  </button>
-                )
-              ) : (
-                <button className="btn go" disabled={busy || !shown} onClick={() => withPlayer(kickOff)}>
-                  {busy ? "Playing" : "Kick off"}
+    <Page
+      title="Replay a matchday"
+      actions={
+        <Seg
+          label="League"
+          value={league}
+          onChange={(l) => {
+            setLeague(l);
+            setDay("");
+            setSeason("");
+          }}
+          options={[
+            ["MLS", "MLS"],
+            ["EPL", "Premier League"],
+          ]}
+        />
+      }
+    >
+      <div className="with-slip">
+        <div className="grid min-w-0 gap-5">
+          <section className="card grid gap-4">
+            <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-[140px_minmax(0,1fr)_auto]">
+              <Pick
+                label="Season"
+                value={season}
+                onChange={(v) => {
+                  setSeason(v);
+                  setDay("");
+                }}
+              >
+                {(seasons.data ?? []).map((s) => (
+                  <option key={s.season}>{s.season}</option>
+                ))}
+              </Pick>
+              <div className="flex justify-end gap-2 sm:order-3">
+                <button className="btn icon" aria-label="Previous matchday" disabled={at <= 0} onClick={() => move(list[at - 1])}>
+                  <Icon name="prev" />
                 </button>
-              )}
+                <button className="btn icon" aria-label="Next matchday" disabled={at < 0 || at >= list.length - 1} onClick={() => move(list[at + 1])}>
+                  <Icon name="next" />
+                </button>
+              </div>
+              <div className="max-sm:col-span-2">
+                <Pick label="Matchday" value={day} onChange={setDay}>
+                  {list.map((d) => (
+                    <option key={d.day} value={d.day}>
+                      {calendarDay(d.day)}, {d.matches} {d.matches === 1 ? "match" : "matches"}
+                      {d.revealed ? ", played" : ""}
+                    </option>
+                  ))}
+                </Pick>
+              </div>
             </div>
-          </div>
-          <State load={seasons.err ? seasons : days.err ? days : load} what="the matchday" />
-          {shown && (
+            {/* the season at a glance; the select above does the same with a keyboard */}
+            <div className="flex h-14 items-end gap-px" aria-hidden>
+              {list.map((d) => (
+                <span key={d.day} title={`${calendarDay(d.day)}, ${d.matches}`} className="group flex h-full flex-1 cursor-pointer items-end" onClick={() => setDay(d.day)}>
+                  <i
+                    className={`block w-full rounded-t-[3px] transition-colors ${d.day === day ? "bg-home" : d.revealed ? "bg-[#9a4a1c]" : "bg-[#38425a] group-hover:bg-draw"}`}
+                    style={{ height: `${Math.max((d.matches / busiest) * 100, 10)}%` }}
+                  />
+                </span>
+              ))}
+            </div>
+          </section>
+          {!shown || seasons.err || days.err ? <State load={seasons.err ? seasons : days.err ? days : load} what="the matchday" height={420} /> : null}
+          {shown && goals && (
             <>
-              <Fixtures matches={shown.matches} byDay={false} />
-              <p className="small soft">
-                {shown.price === "open" ? "Opening prices, market average." : "Closing prices, market average."} The model only knew earlier
-                matches.
-              </p>
+              <section className="card hero flex flex-wrap items-center gap-x-10 gap-y-4">
+                <div className="min-w-[180px] flex-1">
+                  <div>{shown.matches.length === 1 ? "1 match" : `${shown.matches.length} matches`}</div>
+                  <h2 className="text-[22px]!">{calendarDay(shown.day)}</h2>
+                </div>
+                <div className="flex gap-8">
+                  {(["home", "away"] as const).map((s) => (
+                    <div key={s}>
+                      <div className="text-[13px]">
+                        {s === "home" ? "Home" : "Away"} {revealed ? "goals" : "xG"}
+                      </div>
+                      <div className="text-[28px] font-semibold leading-tight">{goals[s].toFixed(revealed ? 0 : 1)}</div>
+                    </div>
+                  ))}
+                </div>
+                {revealed ? (
+                  next && (
+                    <button className="btn" onClick={() => move(next)}>
+                      Next unplayed <Icon name="right" size={16} />
+                    </button>
+                  )
+                ) : (
+                  <button className="btn" disabled={busy} onClick={() => withPlayer(kickOff)}>
+                    <Icon name="play" size={16} /> {busy ? "Playing" : "Kick off"}
+                  </button>
+                )}
+              </section>
+              <Fixtures matches={shown.matches} dated={false} />
+              <p className="text-[12px] text-muted">{shown.price === "open" ? "Opening" : "Closing"} prices, market average. The model only knew earlier matches.</p>
             </>
           )}
         </div>
         <BetSlip />
-      </main>
-    </>
+      </div>
+    </Page>
   );
 }

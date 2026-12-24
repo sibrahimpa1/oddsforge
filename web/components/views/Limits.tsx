@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { api, dateTime, money, post } from "@/lib/api";
 import Account from "../Account";
 import { useApp } from "../Providers";
-import { State, useApi } from "../ui";
+import Icon from "../Icon";
+import { Chip, Empty, State, useApi } from "../ui";
 
 type L = {
   daily_loss: number;
@@ -33,16 +34,16 @@ function Form({ l, done }: { l: L; done: (text: string) => void }) {
       .catch((e) => setErr(e.message));
   return (
     <form
-      className="grid content-start gap-4"
+      className="card grid content-start gap-4"
       onSubmit={(e) => {
         e.preventDefault();
         put(Number(loss), Number(stake));
       }}
     >
-      <h2>Limits</h2>
+      <Chip icon="shield">Limits</Chip>
       <label className="field">
         <span>
-          Most I can lose in 24 hours <span className="text-ink">{money(l.lost_last_24h)} lost</span>
+          Most I can lose in 24 hours <span>{money(l.lost_last_24h)} lost</span>
         </span>
         <input type="number" min={0} max={l.most.daily_loss} step="any" required value={loss} onChange={(e) => setLoss(e.target.value)} />
       </label>
@@ -50,16 +51,16 @@ function Form({ l, done }: { l: L; done: (text: string) => void }) {
         <span>Most per bet</span>
         <input type="number" min={0} max={l.most.max_stake} step="any" required value={stake} onChange={(e) => setStake(e.target.value)} />
       </label>
-      <p className="small soft">Lower limits start now, higher ones after 24 hours.</p>
+      <p className="small text-muted">Lower limits start now, higher ones after 24 hours.</p>
       {l.pending && (
-        <p>
+        <p className="well">
           Now {money(l.daily_loss)} a day and {money(l.max_stake)} a bet. The higher limits start {dateTime(l.pending.at)}.{" "}
           <button type="button" className="link" onClick={() => put(l.daily_loss, l.max_stake)}>
             Keep the current ones
           </button>
         </p>
       )}
-      <p role="alert" className="text-down empty:hidden">
+      <p role="alert" className="text-bad empty:hidden">
         {err}
       </p>
       <button className="btn go justify-self-start">Save limits</button>
@@ -70,25 +71,25 @@ function Form({ l, done }: { l: L; done: (text: string) => void }) {
 function Break({ l, done }: { l: L; done: (text: string) => void }) {
   const [days, setDays] = useState<number | null>(null);
   return (
-    <section className="grid content-start justify-items-start gap-4">
-      <h2>Take a break</h2>
-      {l.break_until && <p>You are on a break until {dateTime(l.break_until)}.</p>}
+    <section className="card grid content-start gap-4">
+      <Chip icon="pause">Take a break</Chip>
+      {l.break_until && <p className="well">You are on a break until {dateTime(l.break_until)}.</p>}
       <fieldset className="grid gap-2">
-        <legend className="soft mb-2 text-[14px]">No betting for</legend>
+        <legend className="mb-2 text-[13px] text-muted">No betting for</legend>
         {[
           [1, "1 day"],
           [7, "1 week"],
           [30, "30 days"],
         ].map(([d, text]) => (
-          <label key={d} className="flex items-center gap-2">
+          <label key={d} className="well flex cursor-pointer items-center gap-3 py-2.5! has-checked:border-home has-checked:bg-soft">
             <input type="radio" name="break" checked={days === d} onChange={() => setDays(d as number)} />
             {text}
           </label>
         ))}
       </fieldset>
-      <p className="small soft">A break can't be ended early.</p>
+      <p className="small text-muted">A break can't be ended early.</p>
       <button
-        className="btn"
+        className="btn justify-self-start"
         disabled={!days}
         onClick={() =>
           post<L>("/api/limits/break", { days })
@@ -112,33 +113,38 @@ export default function Limits() {
   };
   return (
     <Account title="Limits and help">
-      {me ? (
-        <>
-          <State load={load} what="your limits" />
-          {load.data && (
-            <div className="grid gap-x-16 gap-y-10 md:grid-cols-2">
+      {me
+        ? (load.data && (
+            <div className="grid gap-5 md:grid-cols-2">
               <Form l={load.data} done={done} />
               <Break l={load.data} done={done} />
             </div>
+          )) || <State load={load} what="your limits" height={320} />
+        : ready && (
+            <Empty icon="shield" title="Set your limits">
+              <button className="btn go" onClick={() => withPlayer(() => {})}>
+                Pick a name
+              </button>
+            </Empty>
           )}
-        </>
-      ) : (
-        ready && (
-          <button className="btn" onClick={() => withPlayer(() => {})}>
-            Pick a name to set limits
-          </button>
-        )
-      )}
-      <section className="mt-12">
-        <h2 className="mb-2">Help with gambling</h2>
-        <ul className="grid gap-1">
-          <li>
-            US: <a className="link" href="tel:18004262537">1-800-GAMBLER</a>
-          </li>
-          <li>
-            UK: GamCare <a className="link" href="tel:08088020133">0808 8020 133</a>
-          </li>
-        </ul>
+      <section className="card">
+        <div className="card-head">
+          <Chip icon="help">Help with gambling</Chip>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {[
+            ["United States", "1-800-GAMBLER", "tel:18004262537"],
+            ["United Kingdom, GamCare", "0808 8020 133", "tel:08088020133"],
+          ].map(([where, number, href]) => (
+            <a key={href} href={href} className="well flex items-center gap-3 transition-colors hover:border-line2">
+              <span className="min-w-0 flex-1">
+                <span className="sub">{where}</span>
+                <b className="text-[16px]">{number}</b>
+              </span>
+              <Icon name="right" />
+            </a>
+          ))}
+        </div>
       </section>
     </Account>
   );

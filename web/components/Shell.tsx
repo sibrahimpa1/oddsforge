@@ -1,29 +1,23 @@
-import { Barlow, Barlow_Condensed } from "next/font/google";
-import Link from "next/link";
+import localFont from "next/font/local";
 import Providers from "./Providers";
-import ResetDemo from "./ResetDemo";
-import { DEMO, SOURCE } from "@/lib/api";
+import Side from "./Side";
 import "@/app/globals.css";
 
-const body = Barlow({ variable: "--font-body", subsets: ["latin"], weight: ["400", "500", "600", "700"] });
-const score = Barlow_Condensed({ variable: "--font-score", subsets: ["latin"], weight: ["500", "600", "700"] });
+// Outfit, SIL Open Font License, see fonts/outfit-LICENSE.txt
+const outfit = localFont({ src: "../fonts/outfit.woff2", variable: "--font-outfit", weight: "100 900", display: "swap" });
 
 export default function Shell({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${body.variable} ${score.variable}`}>
-      <body className="antialiased">
+    <html lang="en" className={outfit.variable}>
+      <body>
+        <a href="#main" className="btn sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50">
+          Skip to content
+        </a>
         <Providers>
-          {children}
-          <footer className="wrap small soft flex flex-wrap gap-x-6 gap-y-1 pb-24 pt-10">
-            <span>Fake credits only</span>
-            <Link className="link" href="/responsible">
-              Limits and help
-            </Link>
-            <a className="link" href={SOURCE}>
-              Source on GitHub
-            </a>
-            {DEMO && <ResetDemo />}
-          </footer>
+          <div className="app">
+            <Side />
+            <div className="min-w-0">{children}</div>
+          </div>
         </Providers>
       </body>
     </html>

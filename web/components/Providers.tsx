@@ -94,7 +94,7 @@ function NameForm({ onDone }: { onDone: (token: string) => void }) {
           aria-describedby="name-err"
         />
       </label>
-      <p id="name-err" role="alert" className="text-down empty:hidden">
+      <p id="name-err" role="alert" className="text-bad empty:hidden">
         {err}
       </p>
       <button className="btn go" disabled={busy}>

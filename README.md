@@ -5,7 +5,7 @@ assumptions and see what moves, and you bet fake credits to find out whether you
 
 **[Live demo](https://sibrahimpa1.github.io/oddsforge/)**: runs entirely in your browser on bundled data.
 
-![A match with a what-if: a player out, a neutral venue and fewer goals re-price every market](docs/screenshots/match.png)
+![Upcoming matches with fair prices next to the bookmaker's](docs/screenshots/matches.png)
 
 It runs offline on bundled public data: MLS results, closing odds and xG, Premier League results with opening and closing
 odds, and a snapshot of the 2026 MLS playoffs. Fake credits only: no deposits, no payouts, no bookmaker links.
@@ -17,19 +17,21 @@ odds, and a snapshot of the 2026 MLS playoffs. Fake credits only: no deposits, n
 
 - **Re-price a match.** Take players out, change rest, venue, altitude or turf, scale the goals, or lean on the market.
   Results, handicaps and totals move together, each step shows its effect on expected goals, and every price shows the
-  expected goals at which its edge is gone.
+  expected goals at which it would be fair.
 - **Price it in play.** Set the minute, score and red cards. Recent finished matches play back their real goals.
 - **Replay a matchday.** Bet on past rounds with predictions made only from earlier matches, then kick off.
-  Premier League bets are taken at the opening price and scored against the close.
+  Premier League bets are taken at the opening price and scored against the close, and each match shows how far its line moved.
 - **Compare models.** Reliability curves, log-loss and Brier score against the market, by season, favourite, month, stage or travel.
   A challenger takes over only if it passes every check on the full holdout. One click rolls it back.
 - **Test a staking rule.** See the drawdowns to expect, the chance of hitting a stop, and the largest Kelly share that
   stays inside your limit. Often that is zero.
 - **Set limits.** Lower limits work at once, higher ones after 24 hours, and a break can't be cut short.
 
-| In play | Model | Staking |
-| --- | --- | --- |
-| ![Win probability through a finished match](docs/screenshots/in-play.png) | ![Reliability curve and promotion checks](docs/screenshots/model.png) | ![Bankroll simulation](docs/screenshots/staking.png) |
+| What-if | In play |
+| --- | --- |
+| ![A match with a what-if: a player out, a neutral venue and fewer goals re-price every market](docs/screenshots/match.png) | ![Win probability through a finished match](docs/screenshots/in-play.png) |
+| **Model** | **Staking** |
+| ![Reliability curve and promotion checks](docs/screenshots/model.png) | ![Bankroll simulation](docs/screenshots/staking.png) |
 
 ## Run it
 

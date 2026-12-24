@@ -39,6 +39,8 @@ export type MatchCard = {
   score: { home: number; away: number; home_xg: number | null; away_xg: number | null } | null;
   prediction: { xg_home: number; xg_away: number; p: Probs } | null;
   prices_1x2: Partial<Record<Side, { price: number; book: string }>>;
+  /** From the opening price to the close, known once the match is played. */
+  moved: Probs | null;
   best_value: ValueRow | null;
 };
 
@@ -178,7 +180,7 @@ export const calendarDay = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 export function stage(s: string) {
-  if (!s || s === "regular season") return "";
+  if (!s || /^regular.season$/.test(s)) return "";
   const t = s.replace(/-+/g, " ").replace(/^(eastern|western) conference playoffs /, (_, c) => `${c} playoffs, `);
   return t[0].toUpperCase() + t.slice(1);
 }

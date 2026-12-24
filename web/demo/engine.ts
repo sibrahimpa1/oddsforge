@@ -283,8 +283,16 @@ export async function card(m: Match, reveal: boolean, model: string) {
     prediction: pred && { xg_home: pred.ladder.xg_home, xg_away: pred.ladder.xg_away, p: pred.ladder["1x2"] },
     prices_1x2: Object.fromEntries(board["1x2"].map((r) => [r.selection, { price: r.price, book: r.book }])),
     markets_available: MARKETS.filter((k) => board[k].length),
+    moved: reveal && m.mode === "replay" ? lineMove(m, board) : null,
     best_value: (pred && valueRows(pred, board).find((v) => v.verdict === "value")) ?? null,
   };
+}
+
+/** How far each result moved from the opening price taken to the close, as a chance without the margin. */
+function lineMove(m: Match, board: Board) {
+  if (m.timing !== "open" || !board["1x2"].length) return null;
+  const moved = board["1x2"].map((r) => [r.selection, closingProb(m, "1x2", r.selection, null), r.fair_prob] as const);
+  return moved.some((x) => x[1] === null) ? null : Object.fromEntries(moved.map(([k, c, o]) => [k, c! - o]));
 }
 
 const newest = (a: ResultRow, b: ResultRow) => (a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0);

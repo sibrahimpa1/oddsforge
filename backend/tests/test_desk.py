@@ -10,6 +10,7 @@ from test_betting import _match
 from test_security import _new, _player, _slip, client  # noqa: F401
 
 from oddsforge import db, desk, inplay, lab, scenario, staking
+from oddsforge.api import match_card
 from oddsforge.betting import service as bets
 from oddsforge.db import KV, Bet, Match, OddsQuote, PlayerLimits, PlayerSeason, Prediction, utcnow
 from oddsforge.etl.load import _espn_events
@@ -465,7 +466,10 @@ def test_epl_replay_is_priced_at_the_open_and_scored_against_the_close(s):
     u = bets.create_user(s, "ana")
     b = bets.place_bet(s, u, [{"match_id": m.id, "market": "1x2", "selection": "home"}], 10, "replay")
     assert b.odds == 2.40
+    assert match_card(s, m, "replay", reveal=False)["moved"] is None
     bets.replay_kickoff(s, u, "EPL", bets.local_day(m))
+    moved = match_card(s, m, "replay", reveal=True)["moved"]
+    assert moved["home"] == pytest.approx(0.087, abs=0.005) and sum(moved.values()) == pytest.approx(0)
     fair = bets.closing_prob(m, "1x2", "home", None)
     assert b.legs[0].clv == pytest.approx(2.40 * fair - 1) and b.legs[0].clv > 0.1
     assert bets.user_stats(s, u)["replay"]["clv"]["beat"] == 1

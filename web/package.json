@@ -13,8 +13,7 @@
   "dependencies": {
     "next": "15.5.31",
     "react": "19.1.10",
-    "react-dom": "19.1.10",
-    "recharts": "^2.15.4"
+    "react-dom": "19.1.10"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

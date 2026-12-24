@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, dateTime, Inputs, MatchCard, NO_CHANGE, post, Scenario, stage } from "@/lib/api";
 import BetSlip from "../BetSlip";
-import Board from "../Board";
-import { ProbBar, Seg, State, useApi } from "../ui";
+import Page from "../Page";
+import { Crest, Empty, ProbBar, Seg, State, useApi } from "../ui";
 import Background from "./match/Background";
 import InPlay from "./match/InPlay";
 import Prices from "./match/Prices";
@@ -58,14 +58,9 @@ export default function Match({ id }: { id: string }) {
 
   if (!m)
     return (
-      <>
-        <Board title="Match" left={{ name: "Home", value: "–" }} right={{ name: "Away", value: "–" }}>
-          {" "}
-        </Board>
-        <main id="main" className="wrap">
-          <State load={load} what="the match" />
-        </main>
-      </>
+      <Page title="Match" hideTitle>
+        <State load={load} what="the match" height={260} />
+      </Page>
     );
 
   const changed = key !== JSON.stringify(NO_CHANGE);
@@ -73,63 +68,81 @@ export default function Match({ id }: { id: string }) {
   const xg = sc ? [sc.model.lam_h, sc.model.lam_a] : m.model ? [m.model.lam_h, m.model.lam_a] : null;
   const p = sc?.model.ladder["1x2"] ?? m.prediction?.p;
   const was = changed && sc ? [`was ${sc.base.home.toFixed(2)}`, `was ${sc.base.away.toFixed(2)}`] : [undefined, undefined];
+  const where = stage(m.stage);
   return (
-    <>
-      <Board
-        title={`${m.home.name} v ${m.away.name}`}
-        left={{ name: m.home.name, note: was[0], value: xg?.[0].toFixed(2) ?? "–" }}
-        right={{ name: m.away.name, note: was[1], value: xg?.[1].toFixed(2) ?? "–" }}
-      >
-        Expected goals{changed && ", your what-if"}.{" "}
-        {played ? (
-          <b className="font-semibold">
-            Final score {played.home} : {played.away}
-            {m.half_time && ` (${m.half_time[0]} : ${m.half_time[1]})`}.
-          </b>
-        ) : null}{" "}
-        {dateTime(m.kickoff)}
-        {m.venue && `, ${m.venue}`}
-        {stage(m.stage) && `, ${stage(m.stage).toLowerCase().replace(/^(east|west)/, (x) => x[0].toUpperCase() + x.slice(1))}`}
-      </Board>
-      <main id="main" className="wrap with-slip pt-6">
-        <div className="min-w-0">
-          <div className="mb-6 flex flex-wrap items-center gap-x-8 gap-y-4">
-            <Seg
-              label="View"
-              value={view}
-              onChange={setView}
-              options={[
-                ["prices", "Prices"],
-                ["inplay", "In play"],
-                ["background", "Background"],
-              ]}
-            />
-            {p && view !== "inplay" && (
-              <div className="min-w-[240px] flex-1">
-                <ProbBar p={p} names={[m.home.short, m.away.short]} />
+    <Page title={`${m.home.name} v ${m.away.name}`} hideTitle>
+      <section className="card scorecard grid gap-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-muted">
+          <span>
+            {dateTime(m.kickoff)}
+            {m.venue && `, ${m.venue}`}
+          </span>
+          <span className="flex flex-wrap gap-2">
+            {changed && <span className="badge accent">Your what-if</span>}
+            {where && <span className="badge">{where}</span>}
+          </span>
+        </div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 sm:gap-6">
+          {(["home", "away"] as const).map((s, i) => (
+            <div key={s} className={`flex min-w-0 flex-col items-center gap-3 text-center ${i ? "order-3 sm:flex-row-reverse sm:text-right" : "sm:flex-row sm:text-left"}`}>
+              <Crest t={m[s]} size={56} />
+              <div className="min-w-0">
+                <div className="text-[15px] font-semibold leading-tight sm:text-[20px]">
+                  <span className="max-sm:hidden">{m[s].name}</span>
+                  <span className="sm:hidden">{m[s].short}</span>
+                </div>
+                {xg && (
+                  <div className="mt-1 text-[13px] text-muted">
+                    <b className="text-[16px] text-ink">{xg[i].toFixed(2)}</b> xG
+                    {was[i] && <span className="max-sm:block"> {was[i]}</span>}
+                  </div>
+                )}
               </div>
+            </div>
+          ))}
+          <div className="order-2 text-center">
+            {played ? (
+              <>
+                <div className="text-[34px] font-semibold leading-none tracking-tight sm:text-[44px]">
+                  {played.home} : {played.away}
+                </div>
+                {m.half_time && <div className="mt-1.5 text-[12px] text-muted">half-time {m.half_time.join(" : ")}</div>}
+              </>
+            ) : (
+              <span className="grid size-12 place-items-center rounded-full bg-well text-muted">v</span>
             )}
           </div>
-          {err && (
-            <p role="alert" className="mb-4 text-down">
-              {err}
-            </p>
-          )}
-          {!m.model ? (
-            <p>There is no prediction for this match.</p>
-          ) : view === "prices" ? (
-            <div className="workbench">
-              <WhatIf m={m} inputs={inputs} setInputs={setInputs} sc={sc} changed={changed} />
-              <Prices m={m} sc={sc} changed={changed} />
-            </div>
-          ) : view === "inplay" ? (
-            <InPlay m={m} />
-          ) : (
-            <Background m={m} model={sc?.model ?? m.model} absent={inputs.absent} />
-          )}
         </div>
-        <BetSlip />
-      </main>
-    </>
+        {p && <ProbBar p={p} names={[m.home.short, m.away.short]} />}
+      </section>
+      <Seg
+        label="View"
+        value={view}
+        onChange={setView}
+        options={[
+          ["prices", "Prices"],
+          ["inplay", "In play"],
+          ["background", "Background"],
+        ]}
+      />
+      {err && (
+        <p role="alert" className="text-bad">
+          {err}
+        </p>
+      )}
+      {!m.model ? (
+        <Empty icon="model" title="No prediction for this match" />
+      ) : view === "prices" ? (
+        <div className="workbench">
+          <Prices m={m} sc={sc} changed={changed} />
+          <WhatIf m={m} inputs={inputs} setInputs={setInputs} sc={sc} changed={changed} />
+        </div>
+      ) : view === "inplay" ? (
+        <InPlay m={m} />
+      ) : (
+        <Background m={m} model={sc?.model ?? m.model} absent={inputs.absent} />
+      )}
+      <BetSlip dock={false} />
+    </Page>
   );
 }
