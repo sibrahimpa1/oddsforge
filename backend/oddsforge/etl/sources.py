@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
+import tempfile
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -33,8 +36,24 @@ def _client() -> httpx.Client:
 
 
 def _write(path: Path, content: bytes) -> None:
+    """Write to a temporary file and rename, so a crash never leaves half a snapshot behind."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(content)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def redact(value: object) -> str:
+    """Error text that is safe to log: httpx puts the full URL, key included, in its messages."""
+    out = re.sub(r"(?i)(api_?key=)[^&\s'\"]+", r"\1***", str(value))
+    return out.replace(settings.odds_api_key, "***") if settings.odds_api_key else out
 
 
 def fetch_football_data(c: httpx.Client) -> None:
@@ -74,20 +93,34 @@ def fetch_asa(c: httpx.Client, player_seasons: list[str] | None = None) -> None:
 
 
 def fetch_espn(c: httpx.Client, days_back: int = 21, days_ahead: int = 45) -> Path:
-    """Fetch one scoreboard per day and merge into a single snapshot file."""
+    """Fetch one scoreboard per day and merge into a single snapshot file. A day that fails keeps
+    the events of the previous snapshot; if every day fails the old file stays as it is."""
+    path = settings.raw_dir / "espn" / "scoreboard.json"
     today = date.today()
     events: dict[str, dict] = {}
+    failed: set[str] = set()
     for i in range(-days_back, days_ahead + 1):
         d = today + timedelta(days=i)
-        r = c.get(ESPN, params={"dates": d.strftime("%Y%m%d")})
-        if r.status_code != 200:
+        try:
+            r = c.get(ESPN, params={"dates": d.strftime("%Y%m%d")})
+            r.raise_for_status()
+            day_events = r.json().get("events", [])
+        except (httpx.HTTPError, ValueError):
+            failed.add(d.isoformat())
             continue
-        for e in r.json().get("events", []):
+        for e in day_events:
             events[e["id"]] = e
+    if len(failed) == days_back + days_ahead + 1:
+        raise RuntimeError("ESPN: every request failed, keeping the previous snapshot")
+    if failed and path.exists():
+        for e in json.loads(path.read_text()).get("events", []):
+            # ESPN groups by US date, so an evening kickoff carries the next day's UTC date
+            ko = date.fromisoformat(e["date"][:10])
+            if {ko.isoformat(), (ko - timedelta(days=1)).isoformat()} & failed:
+                events.setdefault(e["id"], e)
     snap = {"captured_at": datetime.now(UTC).isoformat(), "events": list(events.values())}
-    path = settings.raw_dir / "espn" / "scoreboard.json"
     _write(path, json.dumps(snap).encode())
-    log.info("ESPN: %d events", len(events))
+    log.info("ESPN: %d events, %d days failed", len(events), len(failed))
     return path
 
 
@@ -124,4 +157,24 @@ def fetch_all(include_history: bool = True) -> None:
         try:
             fetch_odds_api(c)
         except httpx.HTTPError as exc:  # optional source, never block the pipeline
-            log.warning("The Odds API failed: %s", exc)
+            log.warning("The Odds API failed: %s", redact(exc))
+
+
+def refresh() -> int:
+    """Fixtures, results and prices, then settlement. Used by the scheduler and `oddsforge refresh`.
+    The optional paid source can fail without blocking results and settlement."""
+    from ..betting.service import settle_live
+    from ..db import session
+    from .load import load_espn, load_odds_api
+
+    with _client() as c:
+        fetch_espn(c, days_back=7, days_ahead=30)
+        try:
+            fetch_odds_api(c)
+        except httpx.HTTPError as exc:
+            log.warning("The Odds API failed: %s", redact(exc))
+    with session() as s:
+        load_espn(s)
+        load_odds_api(s)
+        s.commit()
+        return settle_live(s)

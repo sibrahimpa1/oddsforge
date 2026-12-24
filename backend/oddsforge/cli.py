@@ -15,6 +15,7 @@ def main() -> None:
     sub.add_parser("refresh", help="fixtures/results/odds only (ESPN + The Odds API), then settle bets")
     sub.add_parser("all", help="load + backtest (offline-safe: uses the bundled raw data)")
     sv = sub.add_parser("serve", help="run the API")
+    sv.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to accept other machines")
     sv.add_argument("--port", type=int, default=8000)
     a = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
@@ -33,19 +34,9 @@ def main() -> None:
 
         run_all()
     elif a.cmd == "refresh":
-        from .betting.service import settle_live
-        from .db import session
-        from .etl.load import load_espn, load_odds_api
-        from .etl.sources import _client, fetch_espn, fetch_odds_api
+        from .etl.sources import refresh
 
-        with _client() as c:
-            fetch_espn(c)
-            fetch_odds_api(c)
-        with session() as s:
-            load_espn(s)
-            load_odds_api(s)
-            s.commit()
-            print("settled", settle_live(s))
+        print("settled", refresh())
     elif a.cmd == "all":
         from .backtest.report import run_all
         from .etl.load import load_all
@@ -55,7 +46,7 @@ def main() -> None:
     elif a.cmd == "serve":
         import uvicorn
 
-        uvicorn.run("oddsforge.api:app", host="0.0.0.0", port=a.port)
+        uvicorn.run("oddsforge.api:app", host=a.host, port=a.port, timeout_graceful_shutdown=20)
 
 
 if __name__ == "__main__":

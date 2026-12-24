@@ -25,6 +25,14 @@ class Settings:
     anthropic_model: str = field(default_factory=lambda: _env("ANTHROPIC_MODEL", "claude-opus-5-5"))
     odds_api_key: str = field(default_factory=lambda: _env("ODDS_API_KEY"))
     offline: bool = field(default_factory=lambda: _env("ODDSFORGE_OFFLINE", "0") == "1")
+    # "snapshot" pins fixtures and prices to the moment the bundled data was captured, so an
+    # offline copy still has a playable round. Limits and cool-offs always use the real clock.
+    clock: str = field(
+        default_factory=lambda: _env(
+            "ODDSFORGE_CLOCK", "snapshot" if _env("ODDSFORGE_OFFLINE", "0") == "1" else "real"
+        )
+    )
+    admin_token: str = field(default_factory=lambda: _env("ODDSFORGE_ADMIN_TOKEN"))
     cors_origins: str = field(default_factory=lambda: _env("CORS_ORIGINS", "http://localhost:3000"))
 
     # Paper-betting guard rails (fake money, but the habits should be healthy ones).
@@ -33,6 +41,7 @@ class Settings:
     max_stake_abs: float = 100.0
     daily_loss_limit: float = 250.0
     max_acca_legs: int = 6
+    max_price_age_hours: float = 6.0  # a live price older than this cannot be bet
 
     @property
     def raw_dir(self) -> Path:

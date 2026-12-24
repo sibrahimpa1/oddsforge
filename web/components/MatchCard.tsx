@@ -69,7 +69,7 @@ export function PriceButton({
 
 export default function MatchCard({ m, mode }: { m: M; mode: "live" | "replay" }) {
   const p = m.prediction?.p;
-  const closed = mode === "live" ? new Date(m.kickoff) <= new Date() : !!m.score;
+  const closed = !m.open;
   return (
     <div className="rounded-xl border border-line bg-panel p-4">
       <div className="mb-2 flex items-center justify-between text-xs text-muted">

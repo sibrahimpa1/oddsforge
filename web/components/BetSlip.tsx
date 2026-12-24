@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { api, money, signed } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { api, money, requestKey, signed } from "@/lib/api";
 import { useApp } from "./Providers";
 
 export function PlayerGate({ onDone }: { onDone?: () => void }) {
@@ -47,6 +47,11 @@ export default function BetSlip() {
     ? slip.reduce((a, l) => a * (l.model_prob! * l.price), 1) - 1
     : null;
   const s = parseFloat(stake) || 0;
+  // one key per slip and stake: a double click or a retry after a lost reply places one bet
+  const key = useRef("");
+  useEffect(() => {
+    key.current = requestKey();
+  }, [slip, stake]);
 
   const place = async () => {
     setBusy(true);
@@ -54,8 +59,15 @@ export default function BetSlip() {
     try {
       await api("/api/bets", {
         method: "POST",
+        headers: { "Idempotency-Key": key.current },
         body: JSON.stringify({
-          legs: slip.map((l) => ({ match_id: l.match_id, market: l.market, selection: l.selection, line: l.line })),
+          legs: slip.map((l) => ({
+            match_id: l.match_id,
+            market: l.market,
+            selection: l.selection,
+            line: l.line,
+            expected_price: l.price,
+          })),
           stake: s,
           mode: slip[0].mode,
         }),

@@ -1,5 +1,8 @@
 export const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
+export const requestKey = () =>
+  typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 export type Team = { id: string; name: string; short: string; conference: string };
 export type Probs = { home: number; draw: number; away: number };
 export type ValueRow = {
@@ -23,6 +26,7 @@ export type MatchCard = {
   kickoff: string;
   day: string;
   status: string;
+  open: boolean;
   stage: string;
   knockout: boolean;
   venue: string;

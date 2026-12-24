@@ -13,10 +13,11 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..db import Match, OddsQuote, PlayerSeason, session
+from ..db import KV, Match, OddsQuote, PlayerSeason, session
 from ..teams import mls_team_id, slug
 
 log = logging.getLogger(__name__)
+ESPN_VOID = ("STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_CANCELLED", "STATUS_ABANDONED", "STATUS_FORFEIT")
 
 
 def _f(v: str | None) -> float | None:
@@ -312,6 +313,8 @@ def load_espn(s: Session) -> int:
         if state == "post" and e["status"]["type"].get("completed"):
             m.home_goals, m.away_goals = int(side["home"]["score"]), int(side["away"]["score"])
             m.status = "final"
+        elif e["status"]["type"].get("name") in ESPN_VOID and m.status != "final":
+            m.status = "void"
         elif state == "in":
             m.status = "live"
         elif m.status != "final":
@@ -341,6 +344,11 @@ def load_espn(s: Session) -> int:
                     ],
                 )
         n += 1
+    kv = s.get(KV, "snapshot")
+    if kv is None:
+        s.add(KV(key="snapshot", value={"captured_at": captured.isoformat()}))
+    else:
+        kv.value = {"captured_at": captured.isoformat()}
     return n
 
 

@@ -8,8 +8,10 @@ template produces the same facts, so the app works offline.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+from collections import OrderedDict
 
 from .config import settings
 
@@ -134,25 +136,42 @@ def offline_explanation(facts: dict) -> str:
     return " ".join(parts)
 
 
-def explain(facts: dict) -> dict:
-    if settings.anthropic_api_key and not settings.offline:
-        try:
-            import anthropic
+_cache: OrderedDict[str, dict] = OrderedDict()
 
-            client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-            resp = client.beta.messages.create(
-                model=settings.anthropic_model,
-                max_tokens=1200,
-                system=SYSTEM,
-                output_config={"effort": "low"},
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
-                messages=[{"role": "user", "content": "Fact sheet:\n" + json.dumps(facts, default=str)}],
-            )
-            if resp.stop_reason != "refusal":
-                text = "".join(b.text for b in resp.content if b.type == "text").strip()
-                if text:
-                    return {"source": "claude", "model": resp.model, "text": text}
-        except Exception as exc:  # network, auth, rate limit: never break the page
-            log.warning("Claude analyst failed, using offline template: %s", exc)
+
+def explain(facts: dict) -> dict:
+    """The same fact sheet is only written up once, so repeated clicks cost nothing."""
+    if not settings.anthropic_api_key or settings.offline:
+        return {"source": "offline", "model": "template", "text": offline_explanation(facts)}
+    key = hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode()).hexdigest()
+    if key in _cache:
+        return _cache[key]
+    out = _ask(facts)
+    if out["source"] == "claude":
+        _cache[key] = out
+        while len(_cache) > 500:
+            _cache.popitem(last=False)
+    return out
+
+
+def _ask(facts: dict) -> dict:
+    try:
+        import anthropic
+
+        client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=30, max_retries=1)
+        resp = client.beta.messages.create(
+            model=settings.anthropic_model,
+            max_tokens=1200,
+            system=SYSTEM,
+            output_config={"effort": "low"},
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            messages=[{"role": "user", "content": "Fact sheet:\n" + json.dumps(facts, default=str)}],
+        )
+        if resp.stop_reason != "refusal":
+            text = "".join(b.text for b in resp.content if b.type == "text").strip()
+            if text:
+                return {"source": "claude", "model": resp.model, "text": text}
+    except Exception as exc:  # network, auth, rate limit: never break the page
+        log.warning("Claude analyst failed, using offline template: %s", type(exc).__name__)
     return {"source": "offline", "model": "template", "text": offline_explanation(facts)}

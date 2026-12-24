@@ -6,6 +6,7 @@ available at decision time?" instead of silently using closing prices.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 
 from sqlalchemy import (
@@ -18,6 +19,9 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     create_engine,
+    event,
+    inspect,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
@@ -26,6 +30,11 @@ from .config import settings
 
 def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
+
+
+def hash_token(token: str) -> str:
+    """Player tokens are random 192-bit strings, so a plain SHA-256 is enough: nothing to brute-force."""
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 class Base(DeclarativeBase):
@@ -44,7 +53,7 @@ class Match(Base):
     away_goals: Mapped[int | None] = mapped_column(Integer, nullable=True)
     home_xg: Mapped[float | None] = mapped_column(Float, nullable=True)
     away_xg: Mapped[float | None] = mapped_column(Float, nullable=True)
-    status: Mapped[str] = mapped_column(String(16), default="final")  # scheduled | live | final
+    status: Mapped[str] = mapped_column(String(16), default="final")  # scheduled | live | final | void
     knockout: Mapped[bool] = mapped_column(Boolean, default=False)
     stage: Mapped[str] = mapped_column(String(64), default="")
     venue: Mapped[str] = mapped_column(String(128), default="")
@@ -118,7 +127,7 @@ class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(32), unique=True)
-    token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    token: Mapped[str] = mapped_column(String(64), unique=True, index=True)  # SHA-256, never the token
     bankroll: Mapped[float] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     bets: Mapped[list[Bet]] = relationship(back_populates="user", cascade="all, delete-orphan")
@@ -159,6 +168,18 @@ class BetLeg(Base):
     match: Mapped[Match] = relationship()
 
 
+class BetRequest(Base):
+    """One row per Idempotency-Key, written in the same transaction as the bet it created."""
+
+    __tablename__ = "bet_requests"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    key: Mapped[str] = mapped_column(String(64))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    bet_id: Mapped[int] = mapped_column(ForeignKey("bets.id"))
+    __table_args__ = (UniqueConstraint("user_id", "key"),)
+
+
 class KV(Base):
     """Small key/value store for cached artefacts (ratings snapshot, report metadata)."""
 
@@ -172,13 +193,46 @@ _engine = None
 _Session: sessionmaker | None = None
 
 
+def _create(url: str):
+    kw = {"connect_args": {"timeout": 15}} if url.startswith("sqlite") else {"pool_pre_ping": True}
+    eng = create_engine(url, future=True, **kw)
+    if url.startswith("sqlite"):
+
+        @event.listens_for(eng, "connect")
+        def _pragmas(conn, _):
+            cur = conn.cursor()
+            cur.execute("PRAGMA journal_mode=WAL")  # readers keep working while a bet is written
+            cur.execute("PRAGMA foreign_keys=ON")
+            cur.close()
+
+    Base.metadata.create_all(eng)
+    _upgrade(eng)
+    return eng
+
+
+def _upgrade(eng) -> None:
+    """Bring a database made by an older version up to date: add new nullable columns and
+    replace plaintext player tokens with their hash."""
+    insp = inspect(eng)
+    with eng.begin() as c:
+        for table in Base.metadata.sorted_tables:
+            have = {x["name"] for x in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name not in have:
+                    if not col.nullable:
+                        raise RuntimeError(f"cannot add required column {table.name}.{col.name}")
+                    ddl = col.type.compile(dialect=eng.dialect)
+                    c.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {ddl}'))
+        for uid, tok in c.execute(text("SELECT id, token FROM users WHERE length(token) <> 64")).all():
+            c.execute(text("UPDATE users SET token = :t WHERE id = :i"), {"t": hash_token(tok), "i": uid})
+
+
 def engine():
     global _engine, _Session
     if _engine is None:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
-        _engine = create_engine(settings.db_url, future=True)
+        _engine = _create(settings.db_url)
         _Session = sessionmaker(bind=_engine, expire_on_commit=False)
-        Base.metadata.create_all(_engine)
     return _engine
 
 
@@ -191,6 +245,5 @@ def session() -> Session:
 def reset_engine(url: str | None = None) -> None:
     """Used by tests to point at a throwaway database."""
     global _engine, _Session
-    _engine = create_engine(url or settings.db_url, future=True)
+    _engine = _create(url or settings.db_url)
     _Session = sessionmaker(bind=_engine, expire_on_commit=False)
-    Base.metadata.create_all(_engine)

@@ -202,7 +202,7 @@ the naive method inflates longshots and produces fake value). Asian handicap set
 
 ## Quick start
 
-Requirements: Python 3.11+, Node 20+. No API keys.
+Requirements: Python 3.11+, Node 22+. No API keys.
 
 ```bash
 git clone https://github.com/sibrahimpa1/oddsforge.git && cd oddsforge
@@ -217,14 +217,15 @@ oddsforge all
 ```
 
 ```bash
-oddsforge serve
+ODDSFORGE_OFFLINE=1 oddsforge serve
 ```
 
 ```bash
 cd web && npm install && npm run dev
 ```
 
-Open http://localhost:3000. `oddsforge all` builds the database from the bundled raw data and runs the full
+Open http://localhost:3000. Offline mode sets the desk clock to the moment the bundled fixtures and prices were captured;
+without it the API refreshes fixtures, results and prices from ESPN. `oddsforge all` builds the database from the bundled raw data and runs the full
 backtest (about 2–3 minutes). Other commands: `oddsforge fetch` (re-download every source), `oddsforge refresh`
 (fixtures, results and odds only, then settle bets), `oddsforge backtest`.
 
@@ -247,11 +248,13 @@ docker compose up --build
 cd backend && pytest -q && ruff check oddsforge tests
 ```
 
-43 tests cover vig removal (power and Shin keep the order and take more margin from longshots), Asian handicap
+The tests cover vig removal (power and Shin keep the order and take more margin from longshots), Asian handicap
 quarter-line settlement (including a zero-sum check over every score and line), score-matrix coherence (AH 0 equals
 DNB, fair prices give zero EV), recovery of known ratings and ρ from simulated leagues, the no-look-ahead guarantee,
 and the paper-betting rules (server prices, stake and daily-loss limits, accumulator settlement, replay reveal).
-CI runs them plus a no-network ETL smoke test and the production web build.
+`tests/test_security.py` covers the API: hashed player tokens, parallel bets against one bankroll, repeated requests,
+settlement by several workers at once, stale or moved prices, bad input, body and rate limits, and a data refresh that
+fails half way. CI runs everything on Python 3.11 to 3.13, then the full pipeline on the bundled data.
 
 ## Project layout
 

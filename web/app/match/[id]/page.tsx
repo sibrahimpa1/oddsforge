@@ -51,7 +51,7 @@ export default function MatchPage({ params }: { params: Promise<{ id: string }> 
   const model = d.model;
   const lad = model?.ladder;
   const mode: "live" | "replay" = d.mode;
-  const closed = mode === "live" ? new Date(d.kickoff) <= new Date() : !!d.score;
+  const closed = !d.open;
   const fair1x2: Record<string, any> = Object.fromEntries((d.board["1x2"] ?? []).map((r: any) => [r.selection, r]));
   const values: ValueRow[] = d.values ?? [];
   const hs = d.home.short;

@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from .db import KV, Match, OddsQuote, Prediction
@@ -83,7 +83,11 @@ def live_model(s: Session, league: str = "MLS") -> LiveModel | None:
     kv = s.get(KV, f"live_model:{league}")
     if kv is None:
         return None
-    return _live_model_cached(league, kv.updated_at.isoformat())
+    # new fixtures change the context features, so they are part of the cache key
+    fixtures = s.execute(
+        select(func.count(), func.max(Match.id)).where(Match.league == league)
+    ).one()
+    return _live_model_cached(league, f"{kv.updated_at.isoformat()}|{fixtures[0]}|{fixtures[1]}")
 
 
 # ---------------------------------------------------------------- prices
@@ -401,6 +405,27 @@ def h2h(s: Session, m: Match, n: int = 6) -> list[dict]:
         }
         for r in rows
     ]
+
+
+def shown_results(s: Session, m: Match) -> set[int]:
+    """Matches whose scores the match page gives away as form or head to head."""
+    out: set[int] = set()
+    q = select(Match.id).where(
+        Match.league == m.league, Match.kickoff < m.kickoff, Match.status == "final"
+    )
+    for team in (m.home_id, m.away_id):
+        out |= set(
+            s.scalars(
+                q.where(or_(Match.home_id == team, Match.away_id == team))
+                .order_by(Match.kickoff.desc())
+                .limit(5)
+            )
+        )
+    pair = or_(
+        and_(Match.home_id == m.home_id, Match.away_id == m.away_id),
+        and_(Match.home_id == m.away_id, Match.away_id == m.home_id),
+    )
+    return out | set(s.scalars(q.where(pair).order_by(Match.kickoff.desc()).limit(6)))
 
 
 def lineup_options(team_id: str, limit: int = 14) -> list[dict]:

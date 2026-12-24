@@ -22,7 +22,8 @@ import numpy as np
 import pandas as pd
 from sqlalchemy import select
 
-from ..db import Match, session
+from ..clock import snapshot_time
+from ..db import Match, session, utcnow
 from .context import FEATURES, build_context, side_matrix
 from .dixon_coles import fit_rho, outcome_probs, score_matrix
 from .ratings import RatingParams, Ratings, fit_ratings
@@ -255,8 +256,10 @@ def build_live_model(
     predictions, exactly as in the backtest."""
     df = load_frame(league)
     played = df[df["hg"].notna()].reset_index(drop=True)
-    now = datetime.utcnow()
-    as_of = min(now, df["kickoff"].max().to_pydatetime() + timedelta(days=1))
+    # results are only known up to the last refresh, so the ratings are dated there, not "today"
+    with session() as s:
+        known = snapshot_time(s) or utcnow()
+    as_of = min(utcnow(), known, df["kickoff"].max().to_pydatetime() + timedelta(days=1))
     ratings = fit_ratings(as_of, *_arrays(played), params)
     ctx = build_context(df).set_index("id") if use_context else None
     cm, rho = None, DEFAULT_RHO

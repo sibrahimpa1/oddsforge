@@ -14,6 +14,8 @@ export const metadata: Metadata = {
     "Pregame MLS model: xG team ratings, Dixon-Coles score distributions, honest walk-forward backtests and paper betting with fake credits.",
 };
 
+export const dynamic = "force-dynamic"; // each response carries its own script nonce
+
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
