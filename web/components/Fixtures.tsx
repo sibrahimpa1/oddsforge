@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { bookName, dateTime, dayLabel, MatchCard, matchHref, pct, pick, SIDES, signed, stage, time } from "@/lib/api";
+import { bookName, dayLabel, kickoff, MatchCard, matchHref, pct, pick, SIDES, signed, stage, time } from "@/lib/api";
 import Icon from "./Icon";
 import { useApp } from "./Providers";
 import { Crest, Edge, ProbBar } from "./ui";
 
 export function useLeg(
   m: MatchCard,
-  { market, selection, line = null, price, book, prob }: { market: string; selection: string; line?: number | null; price: number; book: string; prob?: number },
+  { market, selection, line = null, price, book, prob, ev }: { market: string; selection: string; line?: number | null; price: number; book: string; prob?: number; ev?: number },
 ) {
   const { toggleLeg, inSlip } = useApp();
   const label = pick(market, selection, line, m.home.short, m.away.short);
@@ -18,7 +18,7 @@ export function useLeg(
     matchLabel,
     on: inSlip(m.id, market, selection, line),
     toggle: () =>
-      toggleLeg({ match_id: m.id, market, selection, line, price, book, label, matchLabel, mode: m.status === "final" ? "replay" : "live", model_prob: prob }),
+      toggleLeg({ match_id: m.id, market, selection, line, price, book, label, matchLabel, mode: m.status === "final" ? "replay" : "live", model_prob: prob, ev: ev ?? (prob === undefined ? undefined : prob * price - 1) }),
   };
 }
 
@@ -35,6 +35,8 @@ export function Price({
   price: number;
   book: string;
   prob?: number;
+  /** Where a push gives the stake back, the win probability alone does not give the return. */
+  ev?: number;
   above?: string;
   below?: React.ReactNode;
 }) {
@@ -75,15 +77,11 @@ function Move({ m, s }: { m: MatchCard; s: "home" | "draw" | "away" }) {
 
 function Fixture({ m, dated }: { m: MatchCard; dated: boolean }) {
   const v = m.best_value;
-  const where = stage(m.stage).split(", ").pop();
+  const when = [dated && dayLabel(m.kickoff), m.time_known && time(m.kickoff), stage(m.stage).split(", ").pop()].filter(Boolean).join(", ");
   return (
     <li className="card fixture">
       <div className="flex min-h-6 items-center justify-between gap-3 text-[12px] text-muted">
-        <span className="truncate">
-          {dated && `${dayLabel(m.kickoff)}, `}
-          {time(m.kickoff)}
-          {where && `, ${where}`}
-        </span>
+        <span className="truncate">{when}</span>
         {v && (
           <Edge v={v.ev}>
             {signed(v.ev)} {pick(v.market, v.selection, v.line, m.home.short, m.away.short)}
@@ -154,7 +152,7 @@ export function TopMatch({ m }: { m: MatchCard }) {
       <h2 className="mt-3.5 text-[22px]! leading-tight">
         {m.home.short} v {m.away.short}
       </h2>
-      <p className="mt-1">{dateTime(m.kickoff)}</p>
+      <p className="mt-1">{kickoff(m)}</p>
       {v ? (
         <>
           <p className="mt-5">

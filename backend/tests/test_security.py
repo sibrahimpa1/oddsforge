@@ -318,7 +318,7 @@ def test_failed_refresh_keeps_the_previous_snapshot(tmp_path, tune):
         sources.fetch_espn(c, 1, 1)
     assert json.loads(path.read_text())["events"][0]["id"] == "old"
 
-    tag = sources.date.today().strftime("%Y%m%d")
+    tag = utcnow().strftime("%Y%m%d")
 
     def one_day_down(r):
         if r.url.params["dates"] == tag:

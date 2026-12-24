@@ -110,3 +110,67 @@ test("every bundled price reads as goals, and in-play starts at the pregame pric
   const x = inPlay(m, "mls_v1", { minute: 0, home: 0, away: 0, red_home: 0, red_away: 0 }, false);
   assert.ok(Math.abs(x.p.home - x.pregame.home) < 1e-9);
 });
+
+// ---------------------------------------------------------------- one browser, several requests at once
+
+const body = async (r: Response) => ({ status: r.status, out: r.status === 204 ? null : await r.json() });
+const ask = async (token: string | null, method: string, path: string, data?: unknown, key?: string) =>
+  body(await respond(path, { method, headers: { ...(token && { "X-Player-Token": token }), ...(key && { "Idempotency-Key": key }) }, body: data ? JSON.stringify(data) : undefined }));
+const player = async (name = "Ana") => (await ask(null, "POST", "/api/players", { name })).out.token as string;
+const liveBet = async (stake = 5) => {
+  const m = (await ask(null, "GET", "/api/matches/upcoming")).out.upcoming[0];
+  return { legs: [{ match_id: m.id, market: "1x2", selection: "home" }], stake, mode: "live" };
+};
+
+test("a bet placed while a model is promoted or a what-if is saved is kept", async () => {
+  const bet = await liveBet();
+  const id = bet.legs[0].match_id;
+  for (const other of [
+    (t: string) => ask(t, "POST", "/api/desk/MLS/promote", { model: "mls_blend" }),
+    (t: string) => ask(t, "POST", `/api/matches/${id}/scenarios`, { name: "Mine", inputs: {} }),
+    (t: string) => ask(t, "PUT", "/api/limits", { daily_loss: 200, max_stake: 50 }),
+    (t: string) => ask(t, "POST", "/api/limits/break", { days: 1 }),
+  ]) {
+    // the files load at their own pace, so try the two in both orders
+    for (const files of ["cold", "warm"]) {
+      if (files === "cold") readFrom(async (name) => (await new Promise((r) => setTimeout(r, name.startsWith("lab") ? 60 : 1)), read(join(DATA, `${name}.json`))));
+      const t = await player();
+      const [a, b] = await Promise.all([other(t), ask(t, "POST", "/api/bets", bet)]);
+      assert.equal(a.status, 200, JSON.stringify(a.out));
+      if (b.status !== 200) continue; // the break came first
+      assert.equal((await ask(t, "GET", "/api/bets")).out.length, 1, `${other} ${files}`);
+      assert.equal((await ask(t, "GET", "/api/me")).out.bankroll, 995);
+    }
+  }
+});
+
+test("a request key belongs to one bet", async () => {
+  const t = await player();
+  assert.equal((await ask(t, "POST", "/api/bets", await liveBet(5), "slip-0001")).status, 200);
+  assert.equal((await ask(t, "POST", "/api/bets", await liveBet(5), "slip-0001")).status, 200);
+  assert.equal((await ask(t, "POST", "/api/bets", await liveBet(6), "slip-0001")).status, 409);
+  assert.equal((await ask(t, "GET", "/api/bets")).out.length, 1);
+});
+
+test("results shown on an upcoming match can't be bet in replay", async () => {
+  const t = await player();
+  const id = (await liveBet()).legs[0].match_id;
+  await ask(t, "GET", `/api/matches/${id}`);
+  const seen: number[] = JSON.parse(store.get(STORE)!).seen;
+  assert.ok(seen.length >= 5);
+  const r = await ask(t, "POST", "/api/bets", { legs: [{ match_id: seen[0], market: "1x2", selection: "home" }], stake: 5, mode: "replay" });
+  assert.equal(r.status, 400);
+});
+
+test("names keep their letters, and the last cents of the loss limit can be staked", async () => {
+  for (const name of ["हिन्दी", "สมชาย ใจดี", "Đorđe", "山田 太郎"]) {
+    const t = await player(name);
+    assert.equal((await ask(t, "GET", "/api/me")).out.name, name.normalize("NFKC"));
+  }
+  assert.equal((await ask(null, "POST", "/api/players", { name: "\u3164\u3164\u115f" })).status, 400);
+  const long = (await ask(await player("𠮷".repeat(40)), "GET", "/api/me")).out.name;
+  assert.equal(long, "𠮷".repeat(32));
+  const t = await player();
+  await ask(t, "PUT", "/api/limits", { daily_loss: 0.3, max_stake: 100 });
+  for (let i = 0; i < 3; i++) assert.equal((await ask(t, "POST", "/api/bets", await liveBet(0.1))).status, 200);
+});

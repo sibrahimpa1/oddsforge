@@ -14,13 +14,19 @@ import WinChart, { Timeline } from "../WinChart";
 type Result = { id: number; kickoff: string; home: Team; away: Team; score: string };
 type Upcoming = { upcoming: MatchCard[]; prices_from: string | null; recent_results: Result[] };
 
+function Chances({ r }: { r: Result }) {
+  const load = useApi<{ timeline: Timeline | null }>(`/api/matches/${r.id}/inplay?minute=0`);
+  const tl = load.data?.timeline;
+  if (load.err) return <State load={load} what="the match" />;
+  if (tl) return <WinChart tl={tl} home={r.home} away={r.away} height={218} />;
+  return load.data && <p className="text-muted">No minute-by-minute data</p>;
+}
+
 /** The latest matches, one at a time, with how their odds moved. */
 function Latest({ results }: { results: Result[] }) {
   const [at, setAt] = useState(0);
   const r = results[at];
   const [home, away] = r.score.split("-");
-  const load = useApi<{ timeline: Timeline | null }>(`/api/matches/${r.id}/inplay?minute=0`);
-  const tl = load.data?.timeline;
   return (
     <section className="card flex flex-col">
       <div className="flex items-start gap-3">
@@ -42,7 +48,7 @@ function Latest({ results }: { results: Result[] }) {
         </button>
       </div>
       <div className="my-3 min-h-[218px]">
-        {load.err ? <State load={load} what="the match" /> : tl ? <WinChart tl={tl} home={r.home} away={r.away} height={218} /> : load.data && <p className="text-muted">No minute-by-minute data</p>}
+        <Chances key={r.id} r={r} />
       </div>
       <Legend
         items={[

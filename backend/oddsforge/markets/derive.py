@@ -114,7 +114,7 @@ def market_ladder(m: np.ndarray) -> dict:
                 "under_prob": effective_prob(bu),
             }
         )
-    flat = [(float(m[i, j]), i, j) for i in range(min(6, m.shape[0])) for j in range(min(6, m.shape[1]))]
+    flat = [(float(p), i, j) for (i, j), p in np.ndenumerate(m)]
     flat.sort(reverse=True)
     x = one_x_two(m)
     return {

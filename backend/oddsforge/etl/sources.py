@@ -96,7 +96,7 @@ def fetch_espn(c: httpx.Client, days_back: int = 21, days_ahead: int = 45) -> Pa
     """Fetch one scoreboard per day and merge into a single snapshot file. A day that fails keeps
     the events of the previous snapshot; if every day fails the old file stays as it is."""
     path = settings.raw_dir / "espn" / "scoreboard.json"
-    today = date.today()
+    today = datetime.now(UTC).date()  # the same day on every server, whatever its time zone
     events: dict[str, dict] = {}
     failed: set[str] = set()
     for i in range(-days_back, days_ahead + 1):

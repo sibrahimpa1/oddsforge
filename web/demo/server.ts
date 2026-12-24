@@ -100,7 +100,7 @@ const ROUTES: [string, RegExp, Handler][] = [
       const reveal = m.mode === "live" || (await player.revealed(a.me, m));
       const absent = (a.q.get("absent") ?? "").split(",").filter(Boolean).slice(0, 22);
       const out = await engine.detail(m, reveal, await model(a, m.league), absent);
-      if (a.me && !reveal) player.markSeen(a.me.token, await engine.shownResults(m));
+      if (a.me) player.markSeen(a.me.token, await engine.shownResults(m));
       return out;
     },
   ],

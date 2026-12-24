@@ -28,6 +28,8 @@ export type MatchCard = {
   league: "MLS" | "EPL";
   season: string;
   kickoff: string;
+  /** Older Premier League results have a date and no time. */
+  time_known: boolean;
   day: string;
   status: string;
   open: boolean;
@@ -178,6 +180,8 @@ export const dayLabel = fmt({ weekday: "short", day: "numeric", month: "short" }
 export const dateTime = fmt({ day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 export const calendarDay = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+export const kickoff = (m: MatchCard) => (m.time_known ? dateTime(m.kickoff) : calendarDay(m.day));
 
 export function stage(s: string) {
   if (!s || /^regular.season$/.test(s)) return "";

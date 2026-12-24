@@ -6,8 +6,9 @@ import csv
 import json
 import logging
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -35,12 +36,17 @@ def _num(v: str | None) -> float | None:
         return None
 
 
+def _uk_to_utc(t: datetime) -> datetime:
+    return t.replace(tzinfo=ZoneInfo("Europe/London")).astimezone(UTC).replace(tzinfo=None)
+
+
 def _fd_datetime(d: str, t: str | None) -> datetime:
+    """football-data.co.uk writes UK local time. Without a time it stays at midnight, see Match.time_known."""
     fmt = "%d/%m/%Y" if len(d.split("/")[-1]) == 4 else "%d/%m/%y"
     day = datetime.strptime(d, fmt)
     if t:
         hh, mm = t.split(":")
-        day = day.replace(hour=int(hh), minute=int(mm))
+        return _uk_to_utc(day.replace(hour=int(hh), minute=int(mm)))
     return day
 
 
@@ -50,8 +56,9 @@ class MatchIndex:
 
     def __init__(self, s: Session, league: str):
         self.by_pair: dict[tuple[str, str], list[Match]] = defaultdict(list)
+        self.by_espn: dict[str, list[Match]] = defaultdict(list)
         for m in s.scalars(select(Match).where(Match.league == league)):
-            self.by_pair[(m.home_id, m.away_id)].append(m)
+            self.add(m)
 
     def find(self, home: str, away: str, kickoff: datetime, tol_hours: float = 36) -> Match | None:
         best, best_dt = None, timedelta(hours=tol_hours)
@@ -61,8 +68,14 @@ class MatchIndex:
                 best, best_dt = m, dt
         return best
 
+    def moved(self, espn_id: str) -> Match | None:
+        """The match ESPN knows by this number, whatever day it was first planned for."""
+        return next((m for m in self.by_espn.get(espn_id, []) if m.status != "final"), None)
+
     def add(self, m: Match) -> None:
         self.by_pair[(m.home_id, m.away_id)].append(m)
+        if m.espn_id:
+            self.by_espn[m.espn_id].append(m)
 
 
 def _set_odds(s: Session, m: Match, quotes: list[OddsQuote]) -> None:
@@ -90,6 +103,8 @@ def load_mls_football_data(s: Session) -> int:
                 m = Match(league="MLS", season=r["Season"], kickoff=ko, home_id=home, away_id=away)
                 s.add(m)
                 idx.add(m)
+            if not (m.asa_id or m.espn_id):  # both have the exact time
+                m.kickoff = ko
             m.home_goals, m.away_goals, m.status = int(r["HG"]), int(r["AG"]), "final"
             quotes = []
             for book, pre in [
@@ -126,6 +141,7 @@ def load_epl_football_data(s: Session) -> int:
                     m = Match(league="EPL", season=season, kickoff=ko, home_id=home, away_id=away)
                     s.add(m)
                     idx.add(m)
+                m.kickoff = ko
                 m.home_goals, m.away_goals, m.status = int(r["FTHG"]), int(r["FTAG"]), "final"
                 if r.get("HTHG") and r.get("HTAG"):
                     m.ht_home, m.ht_away = int(r["HTHG"]), int(r["HTAG"])
@@ -191,7 +207,7 @@ def load_asa(s: Session) -> int:
             m.home_goals, m.away_goals = g["home_score"], g["away_score"]
             s.add(m)
             idx.add(m)
-        m.kickoff = ko  # ASA kickoff is true UTC; football-data times are UK local
+        m.kickoff = ko  # the exact time, football-data can be off by a few hours
         m.asa_id = gid
         m.knockout = bool(g.get("knockout_game"))
         x = xg.get(gid)
@@ -280,8 +296,14 @@ def _first(team_id):
     return team_id[0] if isinstance(team_id, list) else team_id
 
 
+def _minute(d: dict) -> tuple[int, str]:
+    """90'+4' is minute 90, 105' is extra time."""
+    clock = (d.get("clock") or {}).get("displayValue", "")
+    return int("".join(ch for ch in clock.split("'")[0] if ch.isdigit()) or 0), clock
+
+
 def _espn_events(comp: dict, hg: int, ag: int) -> list[dict] | None:
-    """Goals and red cards with their minute. None when they don't add up to the final score."""
+    """Goals and red cards with their minute. None when they don't add up to the score after 90."""
     side = {x["team"]["id"]: x["homeAway"] for x in comp["competitors"]}
     out = []
     for d in comp.get("details") or []:
@@ -290,15 +312,32 @@ def _espn_events(comp: dict, hg: int, ag: int) -> list[dict] | None:
         if kind is None or team is None or d.get("shootout"):
             continue
         who = (d.get("athletesInvolved") or [{}])[0].get("shortName", "")
-        clock = (d.get("clock") or {}).get("displayValue", "")
-        minute = int("".join(ch for ch in clock.split("'")[0] if ch.isdigit()) or 0)
-        out.append(
-            {"minute": max(1, min(minute, 120)), "clock": clock, "side": team, "kind": kind, "who": who}
-        )
+        minute, clock = _minute(d)
+        if minute > 90:
+            continue  # extra time, which no market here covers
+        out.append({"minute": max(1, minute), "clock": clock, "side": team, "kind": kind, "who": who})
     goals = [x["side"] for x in out if x["kind"] == "goal"]
-    if (goals.count("home"), goals.count("away")) != (hg, ag) or any(x["minute"] > 90 for x in out):
-        return None  # incomplete feed, or extra time, which the 90-minute model does not cover
+    if (goals.count("home"), goals.count("away")) != (hg, ag):
+        return None  # incomplete feed
     return sorted(out, key=lambda x: x["minute"])
+
+
+def _after_ninety(e: dict, hg: int, ag: int) -> tuple[int, int] | None:
+    """The score every market settles on. ESPN's final score includes extra time, so those goals are
+    taken out by their minute. None when the minutes are missing."""
+    status = e["status"]
+    if (status.get("period") or 0) <= 2 and not status["type"].get("name", "").endswith(("_AET", "_PEN")):
+        return hg, ag
+    comp = e["competitions"][0]
+    side = {x["team"]["id"]: x["homeAway"] for x in comp["competitors"]}
+    goals = [
+        (side.get((d.get("team") or {}).get("id")), _minute(d)[0])
+        for d in comp.get("details") or []
+        if d.get("scoringPlay") and not d.get("shootout")
+    ]
+    if [sum(t == x for t, _ in goals) for x in ("home", "away")] != [hg, ag]:
+        return None
+    return tuple(sum(t == x and minute <= 90 for t, minute in goals) for x in ("home", "away"))
 
 
 def load_espn(s: Session) -> int:
@@ -319,7 +358,7 @@ def load_espn(s: Session) -> int:
         if not home or not away:
             continue
         ko = datetime.strptime(e["date"], "%Y-%m-%dT%H:%MZ")
-        m = idx.find(home, away, ko)
+        m = idx.find(home, away, ko) or idx.moved(e["id"])
         if m is None:
             m = Match(
                 league="MLS", season=str(ko.year), kickoff=ko, home_id=home, away_id=away, status="scheduled"
@@ -333,19 +372,25 @@ def load_espn(s: Session) -> int:
         m.knockout = m.knockout or "playoff" in stage.lower() or "round" in stage.lower()
         venue = (c.get("venue") or {}).get("fullName", "")
         m.venue = "" if venue.lower() in ("no stadium", "tbd") else venue
+        if m.status != "final":
+            m.kickoff = ko
         if state == "post" and e["status"]["type"].get("completed"):
-            m.home_goals, m.away_goals = int(side["home"]["score"]), int(side["away"]["score"])
-            m.status = "final"
-            m.events = _espn_events(c, m.home_goals, m.away_goals)
+            score = _after_ninety(e, int(side["home"]["score"]), int(side["away"]["score"]))
+            if score:
+                m.home_goals, m.away_goals = score
+                m.status = "final"
+                m.events = _espn_events(c, *score)
+            elif m.status != "final":
+                m.status = "live"  # settles once the feed has the goal minutes
+                log.warning("match %s went to extra time without goal minutes", e["id"])
         elif e["status"]["type"].get("name") in ESPN_VOID and m.status != "final":
             m.status = "void"
         elif state == "in":
             m.status = "live"
         elif m.status != "final":
             m.status = "scheduled"
-            m.kickoff = ko
         o = (c.get("odds") or [None])[0]
-        if o and o.get("homeTeamOdds", {}).get("value") and m.status == "scheduled":
+        if o and o.get("homeTeamOdds", {}).get("value") and m.status == "scheduled" and captured < m.kickoff:
             h, d, a = (
                 o["homeTeamOdds"]["value"],
                 (o.get("drawOdds") or {}).get("value"),
@@ -390,7 +435,7 @@ def load_odds_api(s: Session) -> int:
             continue
         ko = datetime.strptime(e["commence_time"], "%Y-%m-%dT%H:%M:%SZ")
         m = idx.find(home, away, ko)
-        if m is None:
+        if m is None or captured >= m.kickoff:  # an in-play price would replace the last one before kickoff
             continue
         quotes = []
         for bk in e.get("bookmakers", []):

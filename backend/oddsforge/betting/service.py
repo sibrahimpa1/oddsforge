@@ -46,10 +46,20 @@ class Conflict(BetError):
     """The request clashes with something that changed (price moved, key reused)."""
 
 
+# letters and marks that Unicode itself calls invisible (Default_Ignorable_Code_Point)
+INVISIBLE = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0}
+INVISIBLE |= {*range(0x180B, 0x1810), *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)}
+
+
+def _in_name(c: str) -> bool:
+    if ord(c) in INVISIBLE:
+        return False
+    return c.isalnum() or c in " -_.'" or unicodedata.category(c)[0] == "M"  # vowel signs, accents
+
+
 def clean_name(name: str) -> str:
     """NFKC, printable, single spaces: no invisible characters, so two names can't look identical."""
-    out = unicodedata.normalize("NFKC", name)
-    out = "".join(c for c in out if c.isalnum() or c in " -_.'")
+    out = "".join(c for c in unicodedata.normalize("NFKC", name) if _in_name(c))
     return " ".join(out.split())[:32].strip()
 
 
@@ -196,7 +206,7 @@ def _build_bet(s: Session, user: User, legs: list[dict], stake: float, mode: str
     limit = stake_limit(user, own.max_stake)
     if stake > limit + 1e-9:
         raise BetError(f"stake limit is {limit:.2f} (5% of bankroll, max {own.max_stake:.0f})")
-    if losses_today(s, user) + stake > own.daily_loss:
+    if losses_today(s, user) + stake > own.daily_loss + 1e-9:
         raise BetError(f"daily loss limit of {own.daily_loss:.0f} credits reached. It resets over 24 hours")
 
     now = desk_now(s)

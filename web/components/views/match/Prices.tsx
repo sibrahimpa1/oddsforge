@@ -75,7 +75,7 @@ export default function Prices({ m, sc, changed }: { m: Detail; sc: Scenario | n
                       )}
                     </td>
                     <td>
-                      <Price m={m} market={r.market} selection={r.selection} line={r.line} price={r.price} book={r.book} prob={r.base_prob} />
+                      <Price m={m} market={r.market} selection={r.selection} line={r.line} price={r.price} book={r.book} prob={r.base_prob} ev={r.base_ev} />
                     </td>
                     <td className="num">
                       <b>{pct(r.model_prob, 1)}</b>

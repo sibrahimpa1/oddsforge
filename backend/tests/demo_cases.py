@@ -162,7 +162,7 @@ def lab_and_staking(r: Recorder) -> None:
 
 def session(r: Recorder) -> None:
     """One player from sign-up to settled bets, with the refusals on the way."""
-    r.token = r.ask("POST", "/api/players", {"name": "  Parity\u200b   Tester "})["token"]
+    r.token = r.ask("POST", "/api/players", {"name": "  Žofia\u200b   हिन्दी \u3164"})["token"]
     live = r.get("/api/matches/upcoming")["upcoming"]
 
     def leg(m: dict, market="1x2", selection="home", line=None, **x) -> dict:
@@ -173,6 +173,7 @@ def session(r: Recorder) -> None:
 
     bet([leg(live[0])], 20, "live", "first-request")
     bet([leg(live[0])], 20, "live", "first-request")
+    bet([leg(live[0])], 21, "live", "first-request")
     bet([leg(live[0]), leg(live[1], selection="draw")], 12.345, "live")
     bet([leg(live[0]), leg(live[0], selection="draw")], 5, "live")
     bet([leg(live[0], expected_price=99)], 5, "live")

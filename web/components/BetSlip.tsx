@@ -1,24 +1,26 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { bookName, dateTime, money, pct, post, requestKey, signed } from "@/lib/api";
+import { ApiError, bookName, dateTime, money, pct, post, requestKey, signed } from "@/lib/api";
 import { useApp } from "./Providers";
 import Icon from "./Icon";
 import { Chip, Dialog } from "./ui";
 
 function Slip({ onPlaced }: { onPlaced?: () => void }) {
-  const { slip, removeLeg, clearSlip, me, refreshMe, withPlayer, notify } = useApp();
+  const { slip, removeLeg, clearSlip, reprice, me, refreshMe, withPlayer, notify } = useApp();
   const [stake, setStake] = useState("10");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const odds = slip.reduce((a, l) => a * l.price, 1);
-  const ev = slip.every((l) => l.model_prob != null) ? slip.reduce((a, l) => a * l.model_prob! * l.price, 1) - 1 : null;
+  const ev = slip.every((l) => l.ev != null) ? slip.reduce((a, l) => a * (1 + l.ev!), 1) - 1 : null;
   const s = Number(stake) || 0;
   // one key per slip and stake: a double click or a retry after a lost reply places one bet
   const key = useRef("");
+  const repriced = useRef(false);
   useEffect(() => {
     key.current = requestKey();
-    setErr(null);
+    if (!repriced.current) setErr(null);
+    repriced.current = false;
   }, [slip, stake]);
 
   const place = async () => {
@@ -46,6 +48,15 @@ function Slip({ onPlaced }: { onPlaced?: () => void }) {
       onPlaced?.();
     } catch (e) {
       setErr((e as Error).message);
+      const status = e instanceof ApiError ? e.status : 0;
+      if (status === 409) {
+        // show the new price next to the reason, so the next click takes it or leaves it
+        repriced.current = true;
+        await reprice().catch(() => (repriced.current = false));
+      } else if (status === 401) {
+        await refreshMe();
+        setErr("This player no longer exists. Bet again to pick a name");
+      }
     } finally {
       setBusy(false);
     }

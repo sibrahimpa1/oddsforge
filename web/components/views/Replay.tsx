@@ -35,11 +35,13 @@ export default function Replay() {
     if (list.length && at < 0) setDay((list.find((d) => !d.revealed && d.matches >= 4) ?? list[0]).day);
   }, [list, at]);
 
-  const load = useApi<{ matches: MatchCard[]; revealed: boolean; price: "open" | "close" | null; day: string }>(
+  const load = useApi<{ matches: MatchCard[]; revealed: boolean; price: "open" | "close" | null; league: League; day: string }>(
     ready && at >= 0 ? `/api/replay/day?league=${league}&day=${day}` : null,
     me?.name,
   );
-  const shown = load.data;
+  const shown = load.err ? null : load.data;
+  // while the next day loads the previous one stays on screen, but it can't be kicked off
+  const here = shown?.day === day && shown.league === league;
   const revealed = !!shown?.revealed;
   const goals = shown?.matches.reduce(
     (a, m) => {
@@ -156,14 +158,14 @@ export default function Replay() {
                     </div>
                   ))}
                 </div>
-                {revealed ? (
+                {revealed && here ? (
                   next && (
                     <button className="btn" onClick={() => move(next)}>
                       Next unplayed <Icon name="right" size={16} />
                     </button>
                   )
                 ) : (
-                  <button className="btn" disabled={busy} onClick={() => withPlayer(kickOff)}>
+                  <button className="btn" disabled={busy || !here} onClick={() => withPlayer(kickOff)}>
                     <Icon name="play" size={16} /> {busy ? "Playing" : "Kick off"}
                   </button>
                 )}

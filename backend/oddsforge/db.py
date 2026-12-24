@@ -66,6 +66,11 @@ class Match(Base):
     __table_args__ = (UniqueConstraint("league", "kickoff", "home_id", "away_id"),)
 
     @property
+    def time_known(self) -> bool:
+        """Premier League results before 2019-20 have a date only, stored as midnight."""
+        return self.league != "EPL" or (self.kickoff.hour, self.kickoff.minute) != (0, 0)
+
+    @property
     def is_final(self) -> bool:
         return self.status == "final" and self.home_goals is not None
 
@@ -251,6 +256,8 @@ def _create(url: str):
             cur.execute("PRAGMA journal_mode=WAL")  # readers keep working while a bet is written
             cur.execute("PRAGMA foreign_keys=ON")
             cur.close()
+            # SQLite's own lower() knows ASCII only, so "Žana" and "žana" would be two names
+            conn.create_function("lower", 1, lambda x: x if x is None else str(x).lower(), deterministic=True)
 
     Base.metadata.create_all(eng)
     _upgrade(eng)

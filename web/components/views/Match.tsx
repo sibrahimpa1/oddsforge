@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { api, dateTime, Inputs, MatchCard, NO_CHANGE, post, Scenario, stage } from "@/lib/api";
+import { Inputs, kickoff, MatchCard, NO_CHANGE, post, Scenario, stage } from "@/lib/api";
 import BetSlip from "../BetSlip";
 import Page from "../Page";
 import { Crest, Empty, ProbBar, Seg, State, useApi } from "../ui";
@@ -74,7 +74,7 @@ export default function Match({ id }: { id: string }) {
       <section className="card scorecard grid gap-5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-muted">
           <span>
-            {dateTime(m.kickoff)}
+            {kickoff(m)}
             {m.venue && `, ${m.venue}`}
           </span>
           <span className="flex flex-wrap gap-2">

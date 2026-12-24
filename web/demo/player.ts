@@ -92,6 +92,13 @@ export function current(token: string | null): Player | null {
 }
 const save = (p: Player) => put(JSON.stringify(p));
 
+/** Another request may have saved while this one waited for a file: read again, change and save without waiting. */
+function fresh(p: Player): Player {
+  const q = current(p.token);
+  if (!q) throw bad("create a player first (POST /api/players)", 401);
+  return q;
+}
+
 /** Forget everything in this browser. Returns what brings it back. */
 export function reset(): () => void {
   const before = raw();
@@ -108,7 +115,8 @@ const oneLine = (s: string) => s.split(/\s+/).filter(Boolean).join(" ");
 
 export async function create(name: unknown) {
   const { rules } = await core();
-  const clean = oneLine(String(name).normalize("NFKC").replace(/[^\p{L}\p{N} \-_.']/gu, "")).slice(0, 32).trim();
+  const letters = String(name).normalize("NFKC").replace(/[^\p{L}\p{M}\p{N} \-_.']|\p{Default_Ignorable_Code_Point}/gu, "");
+  const clean = [...oneLine(letters)].slice(0, 32).join("").trim();
   if (clean.length < 2) throw bad("name must be at least 2 characters");
   const p: Player = {
     data: process.env.NEXT_PUBLIC_DATA ?? "",
@@ -174,6 +182,7 @@ export async function setLimits(p: Player, { daily_loss, max_stake }: Pair) {
   const ok = (x: number, most: number) => typeof x === "number" && x >= 0 && x <= most;
   if (!ok(daily_loss, rules.daily_loss_limit) || !ok(max_stake, rules.max_stake_abs))
     throw bad(`limits go from 0 to ${rules.daily_loss_limit} a day and ${rules.max_stake_abs} a bet`);
+  p = fresh(p);
   const l = due(p);
   const up = daily_loss > l.daily_loss || max_stake > l.max_stake;
   p.limits = {
@@ -235,13 +244,17 @@ export async function promote(p: Player, league: League, model: string) {
   if (model === inCharge) throw bad(`${c.models.find((m) => m[0] === model)![2]} is already in charge`, 409);
   const g = await gates(league, inCharge, model);
   if (!g.pass) throw bad(`not promoted, failed: ${g.checks.filter((x) => !x.pass).map((x) => x.label).join("; ")}`, 409);
+  p = fresh(p);
+  if (stack(p, c, league).at(-1) !== inCharge) throw bad("the model in charge changed, try again", 409);
   p.changes.push({ league, action: "promote", model, previous: inCharge, at: now() });
   save(p);
   return desk(p, league);
 }
 
 export async function rollback(p: Player, league: League) {
-  const s = stack(p, await core(), league);
+  const c = await core();
+  p = fresh(p);
+  const s = stack(p, c, league);
   if (s.length === 1) throw bad("nothing to roll back", 409);
   p.changes.push({ league, action: "rollback", model: s.at(-2)!, previous: s.at(-1)!, at: now() });
   save(p);
@@ -254,14 +267,15 @@ export async function saveScenario(p: Player, m: Match, name: unknown, inputs: I
   const model = await modelFor(p, m.league);
   const out = await scenario(m, model, inputs);
   const c = await core();
-  const blind =
-    m.mode === "live" ? m.status === "scheduled" && ms(m.kickoff) > ms(c.now) : !(await revealed(p, m)) && !p.seen.includes(m.id);
+  p = fresh(p);
+  const known = p.revealed.includes(dayKey(m)) || c.latest.some((r) => r[0] === m.id) || p.seen.includes(m.id);
+  const blind = m.mode === "live" ? m.status === "scheduled" && ms(m.kickoff) > ms(c.now) : !known;
   if (p.saved.filter((x) => x.match_id === m.id).length >= 12) throw bad("at most 12 saved what-ifs per match");
   const lad = out.model.ladder;
   const row: Saved = {
     id: p.next++,
     match_id: m.id,
-    name: oneLine(String(name).normalize("NFKC").replace(/[\p{C}\p{Z}]/gu, " ")).slice(0, 48) || "What-if",
+    name: [...oneLine(String(name).normalize("NFKC").replace(/[\p{C}\p{Z}]/gu, " "))].slice(0, 48).join("") || "What-if",
     model,
     inputs,
     result: {
@@ -326,6 +340,8 @@ export type BetIn = { legs: LegIn[]; stake: number; mode: "live" | "replay" };
 const betJson = ({ request: _, ...b }: Bet) => ({ ...b, profit: b.status === "open" ? null : round(b.payout - b.stake, 2) });
 export const bets = (p: Player) => p.bets.slice().reverse().slice(0, 200).map(betJson);
 
+const request = (b: BetIn | Bet) => JSON.stringify([b.mode, round(Number(b.stake), 2), b.legs.map((l) => [l.match_id, l.market, l.selection])]);
+
 export async function placeBet(token: string, body: BetIn, key: string | null) {
   const c = await core();
   // everything slow first: from the fresh read below to the save nothing else can run
@@ -337,6 +353,7 @@ export async function placeBet(token: string, body: BetIn, key: string | null) {
   const p = current(token);
   if (!p) throw bad("create a player first (POST /api/players)", 401);
   const done = key && p.bets.find((b) => b.request === key);
+  if (done && request(done) !== request(body)) throw bad("this request key was already used for a different bet", 409);
   if (done) return { bet: betJson(done), bankroll: p.bankroll };
 
   const { legs, mode } = body;
@@ -353,7 +370,7 @@ export async function placeBet(token: string, body: BetIn, key: string | null) {
   }
   const most = mostPerBet(p, c);
   if (stake > most + 1e-9) throw bad(`stake limit is ${most.toFixed(2)} (5% of bankroll, max ${own.max_stake.toFixed(0)})`);
-  if (lostToday(p) + stake > own.daily_loss)
+  if (lostToday(p) + stake > own.daily_loss + 1e-9)
     throw bad(`daily loss limit of ${own.daily_loss.toFixed(0)} credits reached. It resets over 24 hours`);
 
   const evs: number[] = [];

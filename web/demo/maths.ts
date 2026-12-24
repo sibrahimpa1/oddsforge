@@ -227,7 +227,7 @@ export function ladder(mat: Matrix) {
       if (i > 1) h2 += p;
       if (j) a1 += p;
       if (j > 1) a2 += p;
-      if (i < 6 && j < 6) cells.push({ p, i, j });
+      cells.push({ p, i, j });
     }
   cells.sort((a, b) => b.p - a.p || b.i - a.i || b.j - a.j);
   const x = outcome(mat);

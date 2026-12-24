@@ -110,6 +110,8 @@ The full report is in [`data/reports/backtest.json`](data/reports/backtest.json)
 - Free MLS data has closing prices only, so there is no closing-line value for MLS replay bets.
 - There are no dated line-ups in the free data. Players out can be tested on upcoming matches, but not backtested.
 - The clock inside each half is assumed to run evenly, and goal minutes exist only for recent MLS matches.
+- Every market settles on the score after 90 minutes. A match that went to extra time stays open until its goal minutes are known.
+- Premier League results before 2019-20 have a date but no kick-off time.
 - The weather control scales goals by an amount you choose. The model has no weather data.
 - Player accounts are a name and a token in the browser. That suits a demo with fake credits, not real users.
 

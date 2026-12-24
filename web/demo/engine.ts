@@ -271,6 +271,7 @@ export async function card(m: Match, reveal: boolean, model: string) {
     league: m.league,
     season: m.season,
     kickoff: `${m.kickoff}Z`,
+    time_known: m.league !== "EPL" || !m.kickoff.endsWith("T00:00:00"), // older results have a date only
     day: localDay(m),
     status: m.status,
     open: m.mode === "replay" ? !reveal : m.status === "scheduled" && ms(m.kickoff) > ms(c.now),
@@ -311,12 +312,13 @@ export async function shownResults(m: Match): Promise<number[]> {
   return [...b.home, ...b.away, ...b.pair].map((r) => r[0]);
 }
 
-function form(rows: ResultRow[], team: string, teams: Record<string, Team>) {
+const dateOf = (league: League, r: ResultRow) => localDay({ league, kickoff: r[1] });
+function form(rows: ResultRow[], team: string, league: League, teams: Record<string, Team>) {
   return rows.map((r) => {
     const home = r[2] === team;
     const [gf, ga, xgf, xga] = home ? [r[4], r[5], r[6], r[7]] : [r[5], r[4], r[7], r[6]];
     return {
-      date: r[1].slice(0, 10),
+      date: dateOf(league, r),
       opponent: teams[home ? r[3] : r[2]].short,
       venue: home ? "H" : "A",
       gf,
@@ -348,9 +350,9 @@ export async function detail(m: Match, reveal: boolean, model: string, absent: s
   return {
     ...(await card(m, reveal && m.status === "final", model)),
     mode: m.mode,
-    form: { home: form(past.home, m.home, c.teams), away: form(past.away, m.away, c.teams) },
+    form: { home: form(past.home, m.home, m.league, c.teams), away: form(past.away, m.away, m.league, c.teams) },
     h2h: past.pair.map((r) => ({
-      date: r[1].slice(0, 10),
+      date: dateOf(m.league, r),
       home: c.teams[r[2]].short,
       away: c.teams[r[3]].short,
       score: `${r[4]}-${r[5]}`,

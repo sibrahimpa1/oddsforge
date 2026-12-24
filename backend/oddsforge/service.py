@@ -21,6 +21,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from .clock import desk_now
+from .config import settings
 from .db import KV, Match, OddsQuote, Prediction
 from .markets.derive import asian_breakdown, effective_prob, ev_from_breakdown, market_ladder, total_breakdown
 from .markets.odds import devig, kelly_fraction, overround
@@ -182,7 +183,10 @@ def _latest_quotes(m: Match, mode: str) -> list[OddsQuote]:
         k = (q.market, q.book, q.line)
         if k not in latest or (q.captured_at or datetime.min) > (latest[k].captured_at or datetime.min):
             latest[k] = q
-    return list(latest.values())
+    # a book that stopped quoting keeps its last price, which nobody can take any more
+    newest = max((q.captured_at for q in latest.values() if q.captured_at), default=None)
+    limit = timedelta(hours=settings.max_price_age_hours)
+    return [q for q in latest.values() if not (newest and q.captured_at and newest - q.captured_at > limit)]
 
 
 HOUSE_MARGIN = 0.05
@@ -474,7 +478,7 @@ def form(s: Session, team_id: str, before: datetime, n: int = 5, league: str = "
         xf, xa = (m.home_xg, m.away_xg) if home else (m.away_xg, m.home_xg)
         out.append(
             {
-                "date": m.kickoff.strftime("%Y-%m-%d"),
+                "date": local_day(m),
                 "opponent": team_label(m.away_id if home else m.home_id)["short"],
                 "venue": "H" if home else "A",
                 "gf": gf,
@@ -504,7 +508,7 @@ def h2h(s: Session, m: Match, n: int = 6) -> list[dict]:
     ).all()
     return [
         {
-            "date": r.kickoff.strftime("%Y-%m-%d"),
+            "date": local_day(r),
             "home": team_label(r.home_id)["short"],
             "away": team_label(r.away_id)["short"],
             "score": f"{r.home_goals}-{r.away_goals}",

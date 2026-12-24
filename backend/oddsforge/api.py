@@ -140,6 +140,7 @@ def match_card(s: Session, m: Match, mode: str, reveal: bool, model: str | None 
         "league": m.league,
         "season": m.season,
         "kickoff": m.kickoff.isoformat() + "Z",
+        "time_known": m.time_known,
         "day": local_day(m),
         "status": m.status,
         "open": not reveal if mode == "replay" else m.status == "scheduled" and m.kickoff > desk_now(s),
@@ -332,7 +333,7 @@ def match_detail(
     pred = prediction(s, m, mode, absent_ids if mode == "live" else None, model)
     board = price_board(m, mode, s)
     card = match_card(s, m, mode, reveal and m.status == "final", model)
-    if mode == "replay" and user is not None and not reveal:
+    if user is not None:  # the page shows these results whatever match it is about
         bets.mark_seen(s, user, shown_results(s, m))
     out = {
         **card,
