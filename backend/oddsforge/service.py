@@ -20,6 +20,7 @@ import pandas as pd
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from .clock import desk_now
 from .db import KV, Match, OddsQuote, Prediction
 from .markets.derive import asian_breakdown, effective_prob, ev_from_breakdown, market_ladder, total_breakdown
 from .markets.odds import devig, kelly_fraction, overround
@@ -116,6 +117,24 @@ def live_model(s: Session, league: str = "MLS") -> LiveModel | None:
 
 
 # ---------------------------------------------------------------- prices
+
+
+def latest_results(s: Session) -> list[Match]:
+    """Results shown to everyone on the first page. Because they are public, they can't be replayed."""
+    now = desk_now(s)
+    return list(
+        s.scalars(
+            select(Match)
+            .where(
+                Match.league == "MLS",
+                Match.espn_id.is_not(None),
+                Match.status == "final",
+                Match.kickoff >= now - timedelta(days=30),
+            )
+            .order_by(Match.kickoff.desc(), Match.id)
+            .limit(12)
+        )
+    )
 
 
 def replay_timing(m: Match) -> str:

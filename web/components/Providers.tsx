@@ -1,7 +1,8 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { api } from "@/lib/api";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { api, ApiError, post, saveToken, token } from "@/lib/api";
+import { Dialog } from "./ui";
 
 export type SlipLeg = {
   match_id: number;
@@ -16,30 +17,43 @@ export type SlipLeg = {
   model_prob?: number;
 };
 
+export type ModeStats = {
+  bets: number;
+  open: number;
+  settled: number;
+  staked: number;
+  profit: number;
+  roi: number | null;
+  won: number;
+  avg_model_ev: number | null;
+  clv: { n: number; mean: number; beat: number } | null;
+};
 type Me = {
   name: string;
   bankroll: number;
+  starting_bankroll: number;
   stake_limit: number;
   daily_loss_limit: number;
   lost_last_24h: number;
-  live: any;
-  replay: any;
+  break_until: string | null;
+  live: ModeStats;
+  replay: ModeStats;
   pnl_curve: { t: string; pnl: number; mode: string }[];
 };
+type Toast = { text: string; undo?: () => void };
 
 type Ctx = {
   slip: SlipLeg[];
   toggleLeg: (leg: SlipLeg) => void;
-  removeLeg: (matchId: number) => void;
+  removeLeg: (leg: SlipLeg) => void;
   clearSlip: () => void;
   inSlip: (matchId: number, market: string, selection: string, line: number | null) => boolean;
   me: Me | null;
+  ready: boolean;
   refreshMe: () => Promise<void>;
-  setToken: (t: string) => void;
-  slipOpen: boolean;
-  setSlipOpen: (v: boolean) => void;
-  toast: string | null;
-  notify: (msg: string) => void;
+  /** Runs the action, asking for a player name first when there is none. */
+  withPlayer: (action: () => void) => void;
+  notify: (text: string, undo?: () => void) => void;
 };
 
 const C = createContext<Ctx | null>(null);
@@ -50,65 +64,139 @@ export function useApp() {
   return c;
 }
 
+function NameForm({ onDone }: { onDone: (token: string) => void }) {
+  const [name, setName] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="grid gap-4"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        try {
+          onDone((await post<{ token: string }>("/api/players", { name })).token);
+        } catch (x) {
+          setErr((x as Error).message);
+          setBusy(false);
+        }
+      }}
+    >
+      <label className="field">
+        <span>Player name</span>
+        <input
+          autoFocus
+          required
+          minLength={2}
+          maxLength={24}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          aria-describedby="name-err"
+        />
+      </label>
+      <p id="name-err" role="alert" className="text-down empty:hidden">
+        {err}
+      </p>
+      <button className="btn go" disabled={busy}>
+        Start with 1,000 fake credits
+      </button>
+    </form>
+  );
+}
+
 export default function Providers({ children }: { children: React.ReactNode }) {
   const [slip, setSlip] = useState<SlipLeg[]>([]);
   const [me, setMe] = useState<Me | null>(null);
-  const [slipOpen, setSlipOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [wants, setWants] = useState<(() => void) | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const refreshMe = useCallback(async () => {
+    if (!token()) {
+      setMe(null);
+      setReady(true);
+      return;
+    }
     try {
       setMe(await api<Me>("/api/me"));
-    } catch {
-      setMe(null);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        saveToken(null); // the account is gone, for example after a database reset
+        setMe(null);
+      }
     }
+    setReady(true);
   }, []);
 
   useEffect(() => {
     refreshMe();
   }, [refreshMe]);
 
-  const setToken = (t: string) => {
-    try {
-      window.localStorage.setItem("oddsforge_token", t);
-    } catch {}
-    refreshMe();
-  };
+  const notify = useCallback((text: string, undo?: () => void) => {
+    clearTimeout(timer.current);
+    setToast({ text, undo });
+    timer.current = setTimeout(() => setToast(null), undo ? 8000 : 5000);
+  }, []);
 
-  const notify = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3500);
-  };
-
-  const value = useMemo<Ctx>(
-    () => ({
+  const value = useMemo<Ctx>(() => {
+    const same = (a: SlipLeg, b: SlipLeg) =>
+      a.match_id === b.match_id && a.market === b.market && a.selection === b.selection && a.line === b.line;
+    return {
       slip,
-      toggleLeg: (leg) =>
-        setSlip((s) => {
-          const same = s.find(
-            (l) => l.match_id === leg.match_id && l.market === leg.market && l.selection === leg.selection && l.line === leg.line,
-          );
-          if (same) return s.filter((l) => l !== same);
-          // mixing live and replay legs makes no sense: a new mode starts a fresh slip
-          const base = s.length && s[0].mode !== leg.mode ? [] : s;
-          // one leg per match (correlated legs are not allowed)
-          return [...base.filter((l) => l.match_id !== leg.match_id), leg];
-        }),
-      removeLeg: (id) => setSlip((s) => s.filter((l) => l.match_id !== id)),
+      toggleLeg: (leg) => {
+        if (slip.some((l) => same(l, leg))) return setSlip(slip.filter((l) => !same(l, leg)));
+        const other = slip.length > 0 && slip[0].mode !== leg.mode;
+        setSlip([...(other ? [] : slip.filter((l) => l.match_id !== leg.match_id)), leg]);
+        if (other) notify("Upcoming and replay bets can't share a slip", () => setSlip(slip));
+      },
+      removeLeg: (leg) => {
+        setSlip(slip.filter((l) => !same(l, leg)));
+        notify(`${leg.label} removed`, () => setSlip(slip));
+      },
       clearSlip: () => setSlip([]),
       inSlip: (id, market, selection, line) =>
         slip.some((l) => l.match_id === id && l.market === market && l.selection === selection && l.line === line),
       me,
+      ready,
       refreshMe,
-      setToken,
-      slipOpen,
-      setSlipOpen,
-      toast,
+      withPlayer: (action) => (me ? action() : setWants(() => action)),
       notify,
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [slip, me, slipOpen, toast],
-  );
+    };
+  }, [slip, me, ready, refreshMe, notify]);
 
-  return <C.Provider value={value}>{children}</C.Provider>;
+  return (
+    <C.Provider value={value}>
+      {children}
+      {wants && (
+        <Dialog title="Pick a name" onClose={() => setWants(null)}>
+          <NameForm
+            onDone={async (t) => {
+              saveToken(t);
+              await refreshMe();
+              setWants(null);
+              wants();
+            }}
+          />
+        </Dialog>
+      )}
+      <div role="status" aria-live="polite">
+        {toast && (
+          <div className="toast">
+            {toast.text}
+            {toast.undo && (
+              <button
+                onClick={() => {
+                  toast.undo?.();
+                  setToast(null);
+                }}
+              >
+                Undo
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </C.Provider>
+  );
 }

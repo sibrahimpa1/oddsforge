@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import timedelta
 
 import numpy as np
@@ -97,11 +98,17 @@ def model_state(s: Session, user: User | None, league: str) -> dict:
 # ---------------------------------------------------------------- saved what-ifs
 
 
+def clean_label(text: str) -> str:
+    """Free text of one line: control and invisible characters go, punctuation stays."""
+    text = "".join(c if c.isprintable() else " " for c in unicodedata.normalize("NFKC", text))
+    return " ".join(text.split())[:48]
+
+
 def save_scenario(
     s: Session, user: User, m: Match, name: str, model: str, inputs: dict, result: dict, blind: bool
 ) -> Scenario:
     bets.lock_user(s, user)
-    name = bets.clean_name(name) or "What-if"
+    name = clean_label(name) or "What-if"
     mine = s.scalars(select(Scenario).where(Scenario.user_id == user.id, Scenario.match_id == m.id)).all()
     if len(mine) >= MAX_SCENARIOS:
         raise DeskError(f"at most {MAX_SCENARIOS} saved what-ifs per match")
@@ -143,8 +150,8 @@ def calls(s: Session, user: User) -> dict:
         rows.append(
             {
                 "match_id": m.id,
-                "home": m.home_id,
-                "away": m.away_id,
+                "home": bets._short(m.home_id),
+                "away": bets._short(m.away_id),
                 "score": f"{m.home_goals}-{m.away_goals}",
                 "name": x.name,
                 "you": -float(np.log(max(x.result["p"][o], 1e-12))),

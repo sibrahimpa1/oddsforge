@@ -31,6 +31,7 @@ from .service import (
     closing_prob,
     form,
     h2h,
+    latest_results,
     lineup_options,
     local_day,
     market_view,
@@ -204,17 +205,6 @@ def upcoming(s: Session = Depends(db), user: User | None = Depends(maybe_user)):
         .order_by(Match.kickoff)
         .limit(40)
     ).all()
-    recent = s.scalars(
-        select(Match)
-        .where(
-            Match.league == "MLS",
-            Match.espn_id.is_not(None),
-            Match.status == "final",
-            Match.kickoff >= now - timedelta(days=30),
-        )
-        .order_by(Match.kickoff.desc())
-        .limit(12)
-    ).all()
     return {
         "upcoming": [match_card(s, m, "live", False, model) for m in ms],
         "recent_results": [
@@ -225,7 +215,7 @@ def upcoming(s: Session = Depends(db), user: User | None = Depends(maybe_user)):
                 "away": team_label(m.away_id),
                 "score": f"{m.home_goals}-{m.away_goals}",
             }
-            for m in recent
+            for m in latest_results(s)
         ],
     }
 
@@ -257,10 +247,14 @@ def replay_matchdays(
         .where(Match.league == league, Match.season == season, Prediction.model == MODEL_FOR[league])
         .order_by(Match.kickoff)
     ).all()
-    days: dict[str, int] = {}
+    public = {m.id for m in latest_results(s)}
+    days: dict[str, list[int]] = {}
     for m in ms:
-        days[local_day(m)] = days.get(local_day(m), 0) + 1
-    return [{"day": d, "matches": n, "revealed": f"{league}:{d}" in revealed} for d, n in days.items()]
+        days.setdefault(local_day(m), []).append(m.id)
+    return [
+        {"day": d, "matches": len(ids), "revealed": f"{league}:{d}" in revealed or public.issuperset(ids)}
+        for d, ids in days.items()
+    ]
 
 
 @app.get("/api/replay/day")
@@ -288,12 +282,14 @@ def replay_day(
     ).all()
     ms = [m for m in ms if local_day(m) == day]
     model = desk.model_for(s, user, league)
+    public = {m.id for m in latest_results(s)}
+    revealed = revealed or bool(ms) and all(m.id in public for m in ms)
     return {
         "league": league,
         "day": day,
         "revealed": revealed,
         "price": replay_timing(ms[0]) if ms else None,
-        "matches": [match_card(s, m, "replay", revealed, model) for m in ms],
+        "matches": [match_card(s, m, "replay", revealed or m.id in public, model) for m in ms],
     }
 
 
@@ -309,7 +305,7 @@ def match_detail(
         raise HTTPException(404, "no such match")
     mode = _mode_for(m)
     user = bets.user_by_token(s, x_player_token)
-    reveal = mode == "live" or (user is not None and bets.day_key(m) in bets.revealed_days(s, user))
+    reveal = mode == "live" or _revealed(s, user, m)
     absent_ids = [a for a in absent.split(",") if a][:22]
     model = desk.model_for(s, user, m.league)
     pred = prediction(s, m, mode, absent_ids if mode == "live" else None, model)
@@ -384,7 +380,9 @@ def _match(s: Session, match_id: int) -> Match:
 
 
 def _revealed(s: Session, user: User | None, m: Match) -> bool:
-    return user is not None and bets.day_key(m) in bets.revealed_days(s, user)
+    if user is not None and bets.day_key(m) in bets.revealed_days(s, user):
+        return True
+    return m.id in {x.id for x in latest_results(s)}
 
 
 @app.post("/api/matches/{match_id}/scenario", dependencies=[Depends(limit("scenario", 240, 60))])

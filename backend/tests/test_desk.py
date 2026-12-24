@@ -98,8 +98,9 @@ def test_newton_inversion_recovers_the_goal_rates():
 def test_saved_what_ifs_belong_to_their_player(client):  # noqa: F811
     a, b = _player(client, "ana"), _player(client, "ben")
     mid, _ = _new()
-    body = {"name": "Rotation", "inputs": {"home_pct": -15}}
+    body = {"name": "Wet pitch,\u200b striker  out", "inputs": {"home_pct": -15}}
     x = client.post(f"/api/matches/{mid}/scenarios", json=body, headers=a).json()
+    assert x["name"] == "Wet pitch, striker out"
     assert x["blind"] and x["result"]["home"] == pytest.approx(1.6 * 0.85)
     assert client.get(f"/api/matches/{mid}/scenarios", headers=b).json() == []
     assert client.delete(f"/api/scenarios/{x['id']}", headers=b).status_code == 404
@@ -217,6 +218,22 @@ def test_goal_minutes_stay_hidden_until_the_matchday_is_revealed(client):  # noq
     client.post("/api/replay/kickoff", json={"league": "MLS", "day": day}, headers=h)
     path = client.get(f"/api/matches/{mid}/inplay", headers=h).json()["timeline"]["path"]
     assert len(path) == 91 and path[-1]["home"] == 1 and path[9]["home"] < path[10]["home"]
+
+
+def test_results_on_the_front_page_are_revealed_for_everyone_and_cannot_be_replayed(client):  # noqa: F811
+    h = _player(client)
+    mid, day = _new(days=-5)
+    with db.session() as s:
+        s.get(Match, mid).espn_id = "1"
+        s.commit()
+    assert [r["id"] for r in client.get("/api/matches/upcoming").json()["recent_results"]] == [mid]
+    m = client.get(f"/api/matches/{mid}").json()
+    assert m["score"]["home"] == 2 and not m["open"]
+    assert client.get(f"/api/replay/day?day={day}").json()["revealed"]
+    r = client.post("/api/bets", json=_slip(mid), headers=h)
+    assert r.status_code == 400 and "front page" in r.json()["detail"]
+    x = client.post(f"/api/matches/{mid}/scenarios", json={"name": "late", "inputs": {}}, headers=h)
+    assert not x.json()["blind"]
 
 
 # ---------------------------------------------------------------- challengers

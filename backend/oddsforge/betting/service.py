@@ -26,7 +26,16 @@ from ..clock import desk_now
 from ..config import settings
 from ..db import KV, Bet, BetLeg, BetRequest, Match, User, hash_token, utcnow
 from ..markets.settlement import settle_leg
-from ..service import closing_prob, local_day, lookup_price, prediction, replay_timing, value_rows
+from ..service import (
+    closing_prob,
+    latest_results,
+    local_day,
+    lookup_price,
+    prediction,
+    replay_timing,
+    team_label,
+    value_rows,
+)
 
 
 class BetError(ValueError):
@@ -193,6 +202,7 @@ def _build_bet(s: Session, user: User, legs: list[dict], stake: float, mode: str
     now = desk_now(s)
     revealed = revealed_days(s, user) if mode == "replay" else set()
     seen = seen_matches(s, user) if mode == "replay" else set()
+    public = {m.id for m in latest_results(s)} if mode == "replay" else set()
     bet = Bet(
         user_id=user.id,
         kind="single" if len(legs) == 1 else "acca",
@@ -206,12 +216,16 @@ def _build_bet(s: Session, user: User, legs: list[dict], stake: float, mode: str
         if m is None:
             raise BetError("unknown match")
         if mode == "live" and (m.status != "scheduled" or m.kickoff <= now):
-            raise BetError(f"{m.home_id} v {m.away_id} has started; live betting is pregame only")
+            raise BetError(
+                f"{_short(m.home_id)} v {_short(m.away_id)} has started; live betting is pregame only"
+            )
         if mode == "replay":
             if m.status != "final":
                 raise BetError("replay mode is for historical matches")
             if day_key(m) in revealed:
                 raise BetError("you already revealed this matchday")
+            if m.id in public:
+                raise BetError("this result is already on the front page")
             if m.id in seen:
                 raise BetError("you have already seen this result as form on a later match")
         line = lg.get("line")
@@ -335,6 +349,10 @@ def replay_kickoff(s: Session, user: User, league: str, day: str) -> dict:
     return {"revealed": key, "settled_bets": settled, "bankroll": user.bankroll}
 
 
+def _short(team_id: str) -> str:
+    return team_label(team_id)["short"]
+
+
 def bet_json(b: Bet) -> dict:
     return {
         "id": b.id,
@@ -353,8 +371,8 @@ def bet_json(b: Bet) -> dict:
         "legs": [
             {
                 "match_id": lg.match_id,
-                "home": lg.match.home_id,
-                "away": lg.match.away_id,
+                "home": _short(lg.match.home_id),
+                "away": _short(lg.match.away_id),
                 "league": lg.match.league,
                 "kickoff": lg.match.kickoff.isoformat(),
                 "market": lg.market,
