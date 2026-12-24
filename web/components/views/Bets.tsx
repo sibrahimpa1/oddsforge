@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { delta, matchHref, money, pick, signed } from "@/lib/api";
 import Account from "../Account";
+import LuckCheck, { Luck } from "../LuckCheck";
 import Plot from "../Plot";
 import { ModeStats, useApp } from "../Providers";
 import { Chip, Edge, Empty, Seg, State, useApi } from "../ui";
@@ -105,6 +106,7 @@ export default function Bets() {
   const [show, setShow] = useState<"all" | "open" | "settled">("all");
   const bets = useApi<Bet[]>(me ? "/api/bets" : null, me?.bankroll);
   const calls = useApi<Calls>(me ? "/api/calls" : null, me?.bankroll);
+  const luck = useApi<Luck>(me ? "/api/luck" : null, me?.bankroll);
   if (!me)
     return (
       <Account title="My bets">
@@ -137,6 +139,7 @@ export default function Bets() {
             {me.pnl_curve.length > 0 && <Curve points={[[0, 0], ...me.pnl_curve.map((c, i): [number, number] => [i + 1, c.pnl])]} />}
             <Stats live={me.live} replay={me.replay} />
           </div>
+          {luck.data && <LuckCheck luck={luck.data} />}
           <section className="card flush fold">
             <div className="card-head">
               <Chip icon="bets">Bets</Chip>

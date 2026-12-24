@@ -171,6 +171,7 @@ class BetLeg(Base):
     line: Mapped[float | None] = mapped_column(Float, nullable=True)
     odds: Mapped[float] = mapped_column(Float)
     model_prob: Mapped[float | None] = mapped_column(Float, nullable=True)
+    market_prob: Mapped[float | None] = mapped_column(Float, nullable=True)  # no-vig, at placement
     result: Mapped[str | None] = mapped_column(String(12), nullable=True)  # won|lost|void|half_won|half_lost
     factor: Mapped[float | None] = mapped_column(Float, nullable=True)  # payout multiplier for this leg
     clv: Mapped[float | None] = mapped_column(Float, nullable=True)  # closing-line value, set at settlement

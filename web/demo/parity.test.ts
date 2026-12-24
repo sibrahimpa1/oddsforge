@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { type Match, readFrom, season, upcoming } from "./data.ts";
 import { find, inPlay, marketView, readInputs, scenario } from "./engine.ts";
+import { luck } from "./luck.ts";
 import { STORE } from "./player.ts";
 import { respond } from "./server.ts";
 
@@ -173,4 +174,17 @@ test("names keep their letters, and the last cents of the loss limit can be stak
   const t = await player();
   await ask(t, "PUT", "/api/limits", { daily_loss: 0.3, max_stake: 100 });
   for (let i = 0; i < 3; i++) assert.equal((await ask(t, "POST", "/api/bets", await liveBet(0.1))).status, 200);
+});
+
+test("the luck check on hundreds of large bets still adds up", () => {
+  const bets = Array.from({ length: 300 }, (_, i) => ({
+    stake: 45.55,
+    status: i % 3 ? "lost" : "won",
+    payout: i % 3 ? 0 : 136.65,
+    model_ev: 0.02,
+    legs: [{ odds: 3, result: "x", market_prob: 0.32 }],
+  }));
+  const out = luck(bets);
+  assert.ok(out.bars && Math.abs(out.bars.reduce((a, b) => a + b.p, 0) - 0.99) < 0.011);
+  assert.ok(Math.abs(out.expected! - 300 * 45.55 * -0.04) < 1e-6 && out.as_good! > 0.2 && out.as_good! < 0.4);
 });

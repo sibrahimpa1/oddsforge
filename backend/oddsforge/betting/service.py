@@ -263,6 +263,7 @@ def _build_bet(s: Session, user: User, legs: list[dict], stake: float, mode: str
                 line=q["line"],
                 odds=q["price"],
                 model_prob=prob,
+                market_prob=q["fair_prob"],
             )
         )
         bet.model = model
@@ -390,6 +391,7 @@ def bet_json(b: Bet) -> dict:
                 "line": lg.line,
                 "odds": lg.odds,
                 "model_prob": lg.model_prob,
+                "market_prob": lg.market_prob,
                 "result": lg.result,
                 "score": f"{lg.match.home_goals}-{lg.match.away_goals}" if lg.result else None,
             }

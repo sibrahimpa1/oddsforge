@@ -4,6 +4,7 @@ import { core, file, type League, localDay, season, upcoming } from "./data.ts";
 import * as engine from "./engine.ts";
 import { Refused } from "./engine.ts";
 import { compare, gates, valid } from "./lab.ts";
+import { luck } from "./luck.ts";
 import * as player from "./player.ts";
 import { staking } from "./staking.ts";
 
@@ -174,6 +175,7 @@ const ROUTES: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/calls$/, async (a) => player.calls(mine(a))],
   ["POST", /^\/api\/players$/, async (a) => player.create(a.body.name)],
   ["GET", /^\/api\/me$/, async (a) => player.me(mine(a))],
+  ["GET", /^\/api\/luck$/, async (a) => luck(mine(a).bets)],
   ["GET", /^\/api\/bets$/, async (a) => player.bets(mine(a))],
   ["POST", /^\/api\/bets$/, async (a) => player.placeBet(mine(a).token, a.body, a.key)],
   ["GET", /^\/api\/leaderboard$/, async (a) => player.leaderboard(a.me, a.q.get("mode") ?? "live")],

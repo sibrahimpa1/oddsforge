@@ -15,9 +15,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from . import analyst, desk, inplay, lab, scenario, staking
+from .betting import luck
 from .betting import service as bets
 from .clock import desk_now, snapshot_time
 from .config import settings
@@ -718,6 +719,12 @@ def post_bet(
 def list_bets(u: User = Depends(current_user), s: Session = Depends(db)):
     rows = s.scalars(select(Bet).where(Bet.user_id == u.id).order_by(Bet.placed_at.desc()).limit(200)).all()
     return [bets.bet_json(b) for b in rows]
+
+
+@app.get("/api/luck", dependencies=[Depends(limit("luck", 60, 60))])
+def my_luck(u: User = Depends(current_user), s: Session = Depends(db)):
+    mine = select(Bet).where(Bet.user_id == u.id).options(selectinload(Bet.legs))
+    return luck.check(list(s.scalars(mine)))
 
 
 class KickoffIn(Body):

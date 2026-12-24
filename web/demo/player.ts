@@ -16,6 +16,7 @@ type Leg = {
   line: number | null;
   odds: number;
   model_prob: number | null;
+  market_prob?: number | null; // missing on bets placed before it was kept
   result: string | null;
   score: string | null;
 };
@@ -410,6 +411,7 @@ export async function placeBet(token: string, body: BetIn, key: string | null) {
       line: q.line,
       odds: q.price,
       model_prob: v ? v.model_prob : null,
+      market_prob: q.fair_prob,
       result: null,
       score: null,
     };

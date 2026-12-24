@@ -21,6 +21,8 @@ odds, and a snapshot of the 2026 MLS playoffs. Fake credits only: no deposits, n
 - **Price it in play.** Set the minute, score and red cards. Recent finished matches play back their real goals.
 - **Replay a matchday.** Bet on past rounds with predictions made only from earlier matches, then kick off.
   Premier League bets are taken at the opening price and scored against the close, and each match shows how far its line moved.
+- **See whether it was skill or luck.** Your settled bets are set against everything the same bets could have made at the market's
+  own chances: how often luck alone does as well, and how many bets it would take to prove the model's edge. Usually thousands.
 - **Compare models.** Reliability curves, log-loss and Brier score against the market, by season, favourite, month, stage or travel.
   A challenger takes over only if it passes every check on the full holdout. One click rolls it back.
 - **Test a staking rule.** See the drawdowns to expect, the chance of hitting a stop, and the largest Kelly share that
@@ -32,6 +34,8 @@ odds, and a snapshot of the 2026 MLS playoffs. Fake credits only: no deposits, n
 | ![A match with a what-if: a player out, a neutral venue and fewer goals re-price every market](docs/screenshots/match.png) | ![Win probability through a finished match](docs/screenshots/in-play.png) |
 | **Model** | **Staking** |
 | ![Reliability curve and promotion checks](docs/screenshots/model.png) | ![Bankroll simulation](docs/screenshots/staking.png) |
+
+![Skill or luck: seven settled bets among all the results they could have had](docs/screenshots/luck.png)
 
 ## Run it
 
@@ -112,6 +116,8 @@ The full report is in [`data/reports/backtest.json`](data/reports/backtest.json)
 - The clock inside each half is assumed to run evenly, and goal minutes exist only for recent MLS matches.
 - Every market settles on the score after 90 minutes. A match that went to extra time stays open until its goal minutes are known.
 - Premier League results before 2019-20 have a date but no kick-off time.
+- The luck check treats every bet as won or lost at its no-vig chance. Refunds are left out, and half wins on quarter lines count as full
+  ones in the spread. On house prices the market's chance is the default model's own.
 - The weather control scales goals by an amount you choose. The model has no weather data.
 - Player accounts are a name and a token in the browser. That suits a demo with fake credits, not real users.
 

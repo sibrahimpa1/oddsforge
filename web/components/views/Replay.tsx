@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { calendarDay, MatchCard, money, post } from "@/lib/api";
 import BetSlip from "../BetSlip";
@@ -159,11 +160,18 @@ export default function Replay() {
                   ))}
                 </div>
                 {revealed && here ? (
-                  next && (
-                    <button className="btn" onClick={() => move(next)}>
-                      Next unplayed <Icon name="right" size={16} />
-                    </button>
-                  )
+                  <div className="flex flex-wrap gap-2">
+                    {!!me?.replay.settled && (
+                      <Link className="btn ghost" href="/bets">
+                        My bets
+                      </Link>
+                    )}
+                    {next && (
+                      <button className="btn" onClick={() => move(next)}>
+                        Next unplayed <Icon name="right" size={16} />
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   <button className="btn" disabled={busy || !here} onClick={() => withPlayer(kickOff)}>
                     <Icon name="play" size={16} /> {busy ? "Playing" : "Kick off"}

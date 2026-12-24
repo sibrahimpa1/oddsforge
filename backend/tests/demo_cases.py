@@ -212,11 +212,13 @@ def session(r: Recorder) -> None:
             bet([leg(ms[0])], 5, "replay")
             r.get(path)
             r.get(f"/api/matches/{ms[0]['id']}")
+            r.get("/api/luck")
     r.ask("POST", "/api/replay/kickoff", {"league": "EPL", "day": "2024-07-01"})
     for path in (
         "/api/bets",
         "/api/me",
         "/api/calls",
+        "/api/luck",
         "/api/leaderboard?mode=replay",
         "/api/leaderboard?mode=live",
     ):
