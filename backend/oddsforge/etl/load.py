@@ -127,6 +127,8 @@ def load_epl_football_data(s: Session) -> int:
                     s.add(m)
                     idx.add(m)
                 m.home_goals, m.away_goals, m.status = int(r["FTHG"]), int(r["FTAG"]), "final"
+                if r.get("HTHG") and r.get("HTAG"):
+                    m.ht_home, m.ht_away = int(r["HTHG"]), int(r["HTAG"])
                 q: list[OddsQuote] = []
                 for timing, sfx in [("open", ""), ("close", "C")]:
                     for book, pre in [
@@ -278,6 +280,27 @@ def _first(team_id):
     return team_id[0] if isinstance(team_id, list) else team_id
 
 
+def _espn_events(comp: dict, hg: int, ag: int) -> list[dict] | None:
+    """Goals and red cards with their minute. None when they don't add up to the final score."""
+    side = {x["team"]["id"]: x["homeAway"] for x in comp["competitors"]}
+    out = []
+    for d in comp.get("details") or []:
+        kind = "goal" if d.get("scoringPlay") else "red" if d.get("redCard") else None
+        team = side.get((d.get("team") or {}).get("id"))
+        if kind is None or team is None or d.get("shootout"):
+            continue
+        who = (d.get("athletesInvolved") or [{}])[0].get("shortName", "")
+        clock = (d.get("clock") or {}).get("displayValue", "")
+        minute = int("".join(ch for ch in clock.split("'")[0] if ch.isdigit()) or 0)
+        out.append(
+            {"minute": max(1, min(minute, 120)), "clock": clock, "side": team, "kind": kind, "who": who}
+        )
+    goals = [x["side"] for x in out if x["kind"] == "goal"]
+    if (goals.count("home"), goals.count("away")) != (hg, ag) or any(x["minute"] > 90 for x in out):
+        return None  # incomplete feed, or extra time, which the 90-minute model does not cover
+    return sorted(out, key=lambda x: x["minute"])
+
+
 def load_espn(s: Session) -> int:
     path = settings.raw_dir / "espn" / "scoreboard.json"
     if not path.exists():
@@ -313,6 +336,7 @@ def load_espn(s: Session) -> int:
         if state == "post" and e["status"]["type"].get("completed"):
             m.home_goals, m.away_goals = int(side["home"]["score"]), int(side["away"]["score"])
             m.status = "final"
+            m.events = _espn_events(c, m.home_goals, m.away_goals)
         elif e["status"]["type"].get("name") in ESPN_VOID and m.status != "final":
             m.status = "void"
         elif state == "in":

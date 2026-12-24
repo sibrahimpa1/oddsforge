@@ -17,21 +17,28 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import analyst
+from . import analyst, desk, inplay, lab, scenario, staking
 from .betting import service as bets
 from .clock import desk_now, snapshot_time
 from .config import settings
-from .db import KV, Bet, Match, Prediction, User, session
+from .db import KV, Bet, Match, Prediction, Scenario, User, session
 from .guard import GuardMiddleware, limit, require_admin
+from .markets.derive import market_ladder
+from .registry import MODELS
 from .service import (
     MODEL_FOR,
+    as_prediction,
+    closing_prob,
     form,
     h2h,
     lineup_options,
     local_day,
+    market_view,
     prediction,
     price_board,
+    rates,
     ratings_table,
+    replay_timing,
     shown_results,
     team_label,
     value_rows,
@@ -97,6 +104,10 @@ def db():
         s.close()
 
 
+def maybe_user(x_player_token: str | None = Header(default=None), s: Session = Depends(db)) -> User | None:
+    return bets.user_by_token(s, x_player_token)
+
+
 def current_user(x_player_token: str | None = Header(default=None), s: Session = Depends(db)) -> User:
     u = bets.user_by_token(s, x_player_token)
     if u is None:
@@ -108,8 +119,8 @@ def _mode_for(m: Match) -> str:
     return "replay" if m.status == "final" else "live"
 
 
-def match_card(s: Session, m: Match, mode: str, reveal: bool) -> dict:
-    pred = prediction(s, m, mode)
+def match_card(s: Session, m: Match, mode: str, reveal: bool, model: str | None = None) -> dict:
+    pred = prediction(s, m, mode, model=model)
     board = price_board(m, mode, s)
     vals = value_rows(pred, board) if pred else []
     best = next((v for v in vals if v["verdict"] == "value"), None)
@@ -180,11 +191,16 @@ def health(s: Session = Depends(db)):
 
 
 @app.get("/api/matches/upcoming")
-def upcoming(s: Session = Depends(db)):
+def upcoming(s: Session = Depends(db), user: User | None = Depends(maybe_user)):
+    model = desk.model_for(s, user, "MLS")
     now = desk_now(s)
     ms = s.scalars(
         select(Match)
-        .where(Match.league == "MLS", Match.status.in_(["scheduled", "live"]), Match.kickoff >= now - timedelta(hours=3))
+        .where(
+            Match.league == "MLS",
+            Match.status.in_(["scheduled", "live"]),
+            Match.kickoff >= now - timedelta(hours=3),
+        )
         .order_by(Match.kickoff)
         .limit(40)
     ).all()
@@ -200,7 +216,7 @@ def upcoming(s: Session = Depends(db)):
         .limit(12)
     ).all()
     return {
-        "upcoming": [match_card(s, m, "live", False) for m in ms],
+        "upcoming": [match_card(s, m, "live", False, model) for m in ms],
         "recent_results": [
             {
                 "id": m.id,
@@ -271,11 +287,13 @@ def replay_day(
         .order_by(Match.kickoff)
     ).all()
     ms = [m for m in ms if local_day(m) == day]
+    model = desk.model_for(s, user, league)
     return {
         "league": league,
         "day": day,
         "revealed": revealed,
-        "matches": [match_card(s, m, "replay", revealed) for m in ms],
+        "price": replay_timing(ms[0]) if ms else None,
+        "matches": [match_card(s, m, "replay", revealed, model) for m in ms],
     }
 
 
@@ -293,9 +311,10 @@ def match_detail(
     user = bets.user_by_token(s, x_player_token)
     reveal = mode == "live" or (user is not None and bets.day_key(m) in bets.revealed_days(s, user))
     absent_ids = [a for a in absent.split(",") if a][:22]
-    pred = prediction(s, m, mode, absent_ids if mode == "live" else None)
+    model = desk.model_for(s, user, m.league)
+    pred = prediction(s, m, mode, absent_ids if mode == "live" else None, model)
     board = price_board(m, mode, s)
-    card = match_card(s, m, mode, reveal and m.status == "final")
+    card = match_card(s, m, mode, reveal and m.status == "final", model)
     if mode == "replay" and user is not None and not reveal:
         bets.mark_seen(s, user, shown_results(s, m))
     out = {
@@ -311,6 +330,14 @@ def match_detail(
     if pred:
         out["model"] = {k: v for k, v in pred.items() if not k.startswith("_")}
         out["values"] = value_rows(pred, board)
+        out["model_name"] = MODELS[model].name
+        out["controls"] = scenario.current_context(s, m, mode, model)
+        out["market"] = market_view(m, mode, pred["rho"])
+    out["price"] = "live" if mode == "live" else replay_timing(m)
+    if reveal and m.is_final:
+        out["closing"] = {o: closing_prob(m, "1x2", o, None) for o in ("home", "draw", "away")}
+        out["half_time"] = [m.ht_home, m.ht_away] if m.ht_home is not None else None
+        out["events"] = m.events
     if mode == "live" and m.league == "MLS":
         out["lineup_options"] = {"home": lineup_options(m.home_id), "away": lineup_options(m.away_id)}
     return out
@@ -325,12 +352,14 @@ class AnalysisIn(Body):
 
 
 @app.post("/api/matches/{match_id}/analysis", dependencies=[Depends(limit("analysis", 10, 60))])
-def match_analysis(match_id: int, body: AnalysisIn, s: Session = Depends(db)):
+def match_analysis(
+    match_id: int, body: AnalysisIn, s: Session = Depends(db), user: User | None = Depends(maybe_user)
+):
     m = s.get(Match, match_id)
     if m is None:
         raise HTTPException(404, "no such match")
     mode = _mode_for(m)
-    pred = prediction(s, m, mode, body.absent if mode == "live" else None)
+    pred = prediction(s, m, mode, body.absent if mode == "live" else None, desk.model_for(s, user, m.league))
     if pred is None:
         raise HTTPException(404, "no prediction for this match")
     vals = value_rows(pred, price_board(m, mode, s))
@@ -342,6 +371,279 @@ def match_analysis(match_id: int, body: AnalysisIn, s: Session = Depends(db)):
     }
     facts = analyst.fact_sheet(card, pred, vals)
     return {**analyst.explain(facts), "facts": facts}
+
+
+# ---------------------------------------------------------------- what-if
+
+
+def _match(s: Session, match_id: int) -> Match:
+    m = s.get(Match, match_id)
+    if m is None or m.status == "void":
+        raise HTTPException(404, "no such match")
+    return m
+
+
+def _revealed(s: Session, user: User | None, m: Match) -> bool:
+    return user is not None and bets.day_key(m) in bets.revealed_days(s, user)
+
+
+@app.post("/api/matches/{match_id}/scenario", dependencies=[Depends(limit("scenario", 240, 60))])
+def run_scenario(
+    match_id: int,
+    body: scenario.Inputs,
+    s: Session = Depends(db),
+    user: User | None = Depends(maybe_user),
+):
+    m = _match(s, match_id)
+    out = scenario.run(s, m, _mode_for(m), desk.model_for(s, user, m.league), body)
+    if out is None:
+        raise HTTPException(404, "no prediction for this match")
+    return out
+
+
+class ScenarioIn(Body):
+    name: str = Field(max_length=48)
+    inputs: scenario.Inputs
+
+
+@app.get("/api/matches/{match_id}/scenarios")
+def saved_scenarios(match_id: int, u: User = Depends(current_user), s: Session = Depends(db)):
+    rows = s.scalars(
+        select(Scenario).where(Scenario.user_id == u.id, Scenario.match_id == match_id).order_by(Scenario.id)
+    )
+    return [desk.scenario_json(x) for x in rows]
+
+
+@app.post("/api/matches/{match_id}/scenarios", dependencies=[Depends(limit("save", 60, 60))])
+def save_scenario(match_id: int, body: ScenarioIn, u: User = Depends(current_user), s: Session = Depends(db)):
+    m = _match(s, match_id)
+    mode, model = _mode_for(m), desk.model_for(s, u, m.league)
+    out = scenario.run(s, m, mode, model, body.inputs)
+    if out is None:
+        raise HTTPException(404, "no prediction for this match")
+    if mode == "live":
+        blind = m.status == "scheduled" and m.kickoff > desk_now(s)
+    else:
+        blind = not _revealed(s, u, m) and m.id not in bets.seen_matches(s, u)
+    lad = out["model"]["ladder"]
+    result = {
+        "mode": mode,
+        "home": out["model"]["lam_h"],
+        "away": out["model"]["lam_a"],
+        "p": lad["1x2"],
+        "over_2_5": next(t["over_prob"] for t in lad["totals"] if t["line"] == 2.5),
+        "base_p": out["base"]["p"],
+        "market_p": out["market"]["p"] if out["market"] else None,
+    }
+    try:
+        x = desk.save_scenario(s, u, m, body.name, model, body.inputs.model_dump(), result, blind)
+    except desk.DeskError as e:
+        raise HTTPException(400, str(e)) from e
+    return desk.scenario_json(x)
+
+
+@app.delete("/api/scenarios/{scenario_id}", status_code=204)
+def delete_scenario(scenario_id: int, u: User = Depends(current_user), s: Session = Depends(db)):
+    x = s.get(Scenario, scenario_id)
+    if x is None or x.user_id != u.id:  # same answer for "not yours" and "not there"
+        raise HTTPException(404, "no such what-if")
+    s.delete(x)
+    s.commit()
+
+
+# ---------------------------------------------------------------- in-play
+
+
+def _profile(s: Session, m: Match) -> inplay.Profile:
+    """Fitted on Premier League seasons that ended before this match."""
+    kv = s.get(KV, "inplay_profiles")
+    if kv is None:
+        return inplay.Profile()
+    if m.league == "EPL":
+        got = kv.value.get(m.season)
+    elif m.status != "final":
+        got = kv.value.get("latest")
+    else:
+        # MLS season 2025 may use everything before the EPL season that starts in 2025
+        got = kv.value.get(next((k for k in sorted(kv.value) if k.startswith(m.season)), ""))
+        got = got or (kv.value.get(max(k for k in kv.value if k != "latest")) if m.season > "2025" else None)
+    return inplay.Profile(**got) if got else inplay.Profile()
+
+
+@app.get("/api/matches/{match_id}/inplay", dependencies=[Depends(limit("inplay", 240, 60))])
+def in_play(
+    match_id: int,
+    minute: int = Query(0, ge=0, le=90),
+    home: int = Query(0, ge=0, le=9),
+    away: int = Query(0, ge=0, le=9),
+    red_home: int = Query(0, ge=0, le=3),
+    red_away: int = Query(0, ge=0, le=3),
+    s: Session = Depends(db),
+    user: User | None = Depends(maybe_user),
+):
+    m = _match(s, match_id)
+    r = rates(s, m, _mode_for(m), desk.model_for(s, user, m.league))
+    if r is None:
+        raise HTTPException(404, "no prediction for this match")
+    p = _profile(s, m)
+    state = (minute, home, away, red_home, red_away)
+    rh, ra = inplay.remaining_rates(r["lh"], r["la"], p, *state)
+    lad = market_ladder(inplay.final_matrix(r["lh"], r["la"], r["rho"], p, *state))
+    out = {
+        "minute": minute,
+        "score": [home, away],
+        "left": {"home": rh, "away": ra},
+        "p": lad["1x2"],
+        "btts": lad["btts"],
+        "totals": [t for t in lad["totals"] if t["line"] in (1.5, 2.5, 3.5, 4.5) and t["line"] > home + away],
+        "next_goal": inplay.next_goal(rh, ra),
+        "top_scores": lad["top_scores"][:5],
+        "pregame": as_prediction(r)["ladder"]["1x2"],
+        "timeline": None,
+    }
+    if m.is_final and _revealed(s, user, m) and m.events is not None:
+        out["timeline"] = {
+            "events": m.events,
+            "path": inplay.path(r["lh"], r["la"], r["rho"], p, m.events),
+        }
+    return out
+
+
+# ---------------------------------------------------------------- model lab
+
+
+@app.get("/api/lab/{league}", dependencies=[Depends(limit("lab", 60, 60))])
+def lab_compare(
+    league: League,
+    champion: str = Query("", max_length=32),
+    challenger: str = Query("", max_length=32),
+    season_from: str | None = Query(None, max_length=16),
+    season_to: str | None = Query(None, max_length=16),
+    segment: Literal["season", "favourite", "month", "stage", "travel"] = "season",
+    only: str | None = Query(None, max_length=40),
+    s: Session = Depends(db),
+    user: User | None = Depends(maybe_user),
+):
+    champion = champion or desk.model_for(s, user, league)
+    challenger = challenger or champion
+    if not lab.valid(league, champion, challenger):
+        raise HTTPException(422, "unknown model")
+    if segment in ("travel", "stage") and league == "EPL":
+        raise HTTPException(422, "the EPL has no travel or stage segments")
+    return lab.compare(s, league, champion, challenger, season_from, season_to, segment, only)
+
+
+@app.get("/api/lab/{league}/gates", dependencies=[Depends(limit("lab", 60, 60))])
+def lab_gates(
+    league: League,
+    challenger: str = Query(..., max_length=32),
+    s: Session = Depends(db),
+    user: User | None = Depends(maybe_user),
+):
+    champion = desk.model_for(s, user, league)
+    if not lab.valid(league, challenger):
+        raise HTTPException(422, "unknown model")
+    return {"champion": champion, "challenger": challenger, **lab.gates(s, league, champion, challenger)}
+
+
+@app.get("/api/desk/{league}")
+def desk_state(league: League, s: Session = Depends(db), user: User | None = Depends(maybe_user)):
+    return desk.model_state(s, user, league)
+
+
+class PromoteIn(Body):
+    model: str = Field(max_length=32)
+
+
+@app.post("/api/desk/{league}/promote", dependencies=[Depends(limit("save", 60, 60))])
+def desk_promote(league: League, body: PromoteIn, u: User = Depends(current_user), s: Session = Depends(db)):
+    try:
+        desk.promote(s, u, league, body.model)
+    except desk.DeskError as e:
+        raise HTTPException(409, str(e)) from e
+    return desk.model_state(s, u, league)
+
+
+@app.post("/api/desk/{league}/rollback", dependencies=[Depends(limit("save", 60, 60))])
+def desk_rollback(league: League, u: User = Depends(current_user), s: Session = Depends(db)):
+    try:
+        desk.rollback(s, u, league)
+    except desk.DeskError as e:
+        raise HTTPException(409, str(e)) from e
+    return desk.model_state(s, u, league)
+
+
+# ---------------------------------------------------------------- staking
+
+
+class StakingIn(Body):
+    league: League = "MLS"
+    model: str | None = Field(default=None, max_length=32)
+    market: Literal["1x2", "ah", "ou"] = "1x2"
+    price: Literal["pinnacle", "avg", "best"] = "best"
+    min_edge: float = Field(default=0.03, ge=0, le=0.25)
+    max_edge: float = Field(default=0.25, ge=0.01, le=1)
+    staking: Literal["kelly", "flat"] = "kelly"
+    size: float = Field(default=0.25, gt=0, le=1)
+    cap: float = Field(default=0.05, gt=0, le=0.05)
+    day_cap: float = Field(default=0.25, gt=0, le=1)
+    stop: float | None = Field(default=None, ge=0.05, le=0.95)
+    horizon: int = Field(default=300, ge=30, le=1000)
+    dd_limit: float = Field(default=0.2, ge=0.05, le=0.9)
+    season_from: str | None = Field(default=None, max_length=16)
+    season_to: str | None = Field(default=None, max_length=16)
+
+
+@app.post("/api/staking", dependencies=[Depends(limit("staking", 60, 60))])
+def run_staking(body: StakingIn, s: Session = Depends(db), user: User | None = Depends(maybe_user)):
+    if body.league == "MLS" and body.market != "1x2":
+        raise HTTPException(422, "MLS has 1X2 prices only")
+    if body.min_edge >= body.max_edge:
+        raise HTTPException(422, "the smallest edge must be below the largest")
+    model = body.model or desk.model_for(s, user, body.league)
+    if not lab.valid(body.league, model):
+        raise HTTPException(422, "unknown model")
+    timing = "open" if body.league == "EPL" else "close"
+    c = staking.candidates(s, body.league, model, body.market, body.price, timing)
+    out = staking.simulate(c, **body.model_dump(exclude={"league", "model", "market", "price"}))
+    return {**out, "model": model, "timing": timing}
+
+
+# ---------------------------------------------------------------- limits and track record
+
+
+class LimitsIn(Body):
+    daily_loss: float = Field(ge=0, le=10_000)
+    max_stake: float = Field(ge=0, le=10_000)
+
+
+@app.get("/api/limits")
+def get_limits(u: User = Depends(current_user), s: Session = Depends(db)):
+    return desk.limits_json(s, u)
+
+
+@app.put("/api/limits", dependencies=[Depends(limit("save", 60, 60))])
+def put_limits(body: LimitsIn, u: User = Depends(current_user), s: Session = Depends(db)):
+    try:
+        desk.set_limits(s, u, body.daily_loss, body.max_stake)
+    except desk.DeskError as e:
+        raise HTTPException(400, str(e)) from e
+    return desk.limits_json(s, u)
+
+
+class BreakIn(Body):
+    days: Literal[1, 7, 30]
+
+
+@app.post("/api/limits/break", dependencies=[Depends(limit("save", 60, 60))])
+def post_break(body: BreakIn, u: User = Depends(current_user), s: Session = Depends(db)):
+    desk.take_break(s, u, body.days)
+    return desk.limits_json(s, u)
+
+
+@app.get("/api/calls")
+def my_calls(u: User = Depends(current_user), s: Session = Depends(db)):
+    return desk.calls(s, u)
 
 
 class PlayerIn(Body):

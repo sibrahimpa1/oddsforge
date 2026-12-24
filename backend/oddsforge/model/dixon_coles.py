@@ -11,6 +11,8 @@ Independent Poisson under-predicts low-scoring draws in soccer; rho < 0 fixes mo
 
 from __future__ import annotations
 
+import functools
+
 import numpy as np
 from scipy.optimize import minimize, minimize_scalar
 from scipy.stats import poisson
@@ -27,11 +29,16 @@ def tau_matrix(lh: float, la: float, rho: float) -> np.ndarray:
     return t
 
 
+@functools.lru_cache(maxsize=8)
+def _factorials(n: int) -> np.ndarray:
+    return np.cumprod(np.r_[1.0, np.arange(1, n + 1)])
+
+
 def score_matrix(lh: float, la: float, rho: float = 0.0, max_goals: int = MAX_GOALS) -> np.ndarray:
     """P(home = i, away = j) for i, j in 0..max_goals (tail mass folded into the last row/col)."""
     g = np.arange(max_goals + 1)
-    ph = poisson.pmf(g, lh)
-    pa = poisson.pmf(g, la)
+    ph = np.exp(-lh) * lh**g / _factorials(max_goals)
+    pa = np.exp(-la) * la**g / _factorials(max_goals)
     ph[-1] += 1 - ph.sum()
     pa[-1] += 1 - pa.sum()
     m = np.outer(ph, pa)
@@ -76,12 +83,29 @@ def lambdas_from_1x2(
     Two equations (home and away probability), two unknowns. Used to read the market's view of
     the game in goals, so model and market can be compared on the same scale."""
 
-    def loss(x):
-        lh, la = np.exp(x)
-        ph, _, pa = outcome_probs(score_matrix(lh, la, rho))
-        return (ph - p_home) ** 2 + (pa - p_away) ** 2
+    x = np.log([total_hint * 0.55, total_hint * 0.45])
+    target = np.array([p_home, p_away])
 
-    x0 = np.log([total_hint * 0.55, total_hint * 0.45])
-    res = minimize(loss, x0, method="Nelder-Mead", options={"xatol": 1e-6, "fatol": 1e-12, "maxiter": 400})
-    lh, la = np.exp(res.x)
+    def err(x):
+        lh, la = np.exp(np.clip(x, -5, 2.2))
+        ph, _, pa = outcome_probs(score_matrix(float(lh), float(la), rho))
+        return np.array([ph, pa]) - target
+
+    for _ in range(12):  # Newton, a handful of steps for any real market
+        e = err(x)
+        if np.abs(e).max() < 1e-9:
+            return float(np.exp(x[0])), float(np.exp(x[1]))
+        J = np.column_stack([(err(x + d) - e) / 1e-5 for d in np.eye(2) * 1e-5])
+        try:
+            x = x - np.clip(np.linalg.solve(J, e), -0.5, 0.5)
+        except np.linalg.LinAlgError:
+            break
+    # prices no pair of rates can reproduce exactly: closest fit
+    res = minimize(
+        lambda v: float((err(v) ** 2).sum()),
+        np.log([total_hint * 0.55, total_hint * 0.45]),
+        method="Nelder-Mead",
+        options={"xatol": 1e-6, "fatol": 1e-12, "maxiter": 400},
+    )
+    lh, la = np.exp(np.clip(res.x, -5, 2.2))
     return float(lh), float(la)

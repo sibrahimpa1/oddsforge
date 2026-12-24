@@ -52,7 +52,11 @@ def _new(**kw):
 
 
 def _slip(mid, stake=10, mode="replay", sel="home", **leg):
-    return {"legs": [{"match_id": mid, "market": "1x2", "selection": sel, **leg}], "stake": stake, "mode": mode}
+    return {
+        "legs": [{"match_id": mid, "market": "1x2", "selection": sel, **leg}],
+        "stake": stake,
+        "mode": mode,
+    }
 
 
 # ---------------------------------------------------------------- accounts

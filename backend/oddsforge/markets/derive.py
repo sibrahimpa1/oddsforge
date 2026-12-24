@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+
 import numpy as np
 
 from .settlement import settle_asian, settle_total
@@ -29,29 +31,39 @@ def _goal_grid(m: np.ndarray):
     return h, a
 
 
+RESULTS = ("won", "half_won", "void", "half_lost", "lost")
+
+
+@functools.lru_cache(maxsize=4096)
+def _asian_results(n: int, line: float, side: str) -> np.ndarray:
+    """Index into RESULTS for every goal difference -(n-1)..(n-1)."""
+    out = []
+    for d in range(-(n - 1), n):
+        hg, ag = (d, 0) if d >= 0 else (0, -d)
+        out.append(RESULTS.index(settle_asian(hg, ag, side, line, 2.0).result))
+    return np.array(out)
+
+
+@functools.lru_cache(maxsize=4096)
+def _total_results(n: int, line: float, side: str) -> np.ndarray:
+    return np.array([RESULTS.index(settle_total(t, 0, side, line, 2.0).result) for t in range(2 * n - 1)])
+
+
+def _breakdown(values: np.ndarray, m: np.ndarray, results: np.ndarray) -> dict[str, float]:
+    probs = np.bincount(values.ravel(), m.ravel(), len(results))
+    return dict(zip(RESULTS, np.bincount(results, probs, 5).tolist(), strict=True))
+
+
 def asian_breakdown(m: np.ndarray, home_line: float, side: str) -> dict[str, float]:
     """Probabilities of each settlement result for one side of an Asian handicap."""
-    h, a = _goal_grid(m)
-    out = {"won": 0.0, "half_won": 0.0, "void": 0.0, "half_lost": 0.0, "lost": 0.0}
-    # settlement depends only on goal difference: aggregate the matrix by diff first
-    diffs = (h - a).ravel()
-    probs = m.ravel()
-    for d in np.unique(diffs):
-        p = float(probs[diffs == d].sum())
-        hg, ag = (int(d), 0) if d >= 0 else (0, int(-d))
-        out[settle_asian(hg, ag, side, home_line, 2.0).result] += p
-    return out
+    h, a = _goal_grid(m)  # settlement depends only on goal difference
+    n = m.shape[0]
+    return _breakdown(h - a + n - 1, m, _asian_results(n, float(home_line), side))
 
 
 def total_breakdown(m: np.ndarray, line: float, side: str) -> dict[str, float]:
     h, a = _goal_grid(m)
-    tot = (h + a).ravel()
-    probs = m.ravel()
-    out = {"won": 0.0, "half_won": 0.0, "void": 0.0, "half_lost": 0.0, "lost": 0.0}
-    for t in np.unique(tot):
-        p = float(probs[tot == t].sum())
-        out[settle_total(int(t), 0, side, line, 2.0).result] += p
-    return out
+    return _breakdown(h + a, m, _total_results(m.shape[0], float(line), side))
 
 
 def ev_from_breakdown(b: dict[str, float], price: float) -> float:

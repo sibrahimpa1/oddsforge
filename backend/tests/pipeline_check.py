@@ -26,6 +26,20 @@ def main() -> None:
     assert not day["revealed"]
     for x in c.get("/api/replay/day", params={"day": day["day"]}).json()["matches"]:
         assert x["score"] is None and x["prediction"]
+    first = c.get("/api/replay/day", params={"day": day["day"]}).json()["matches"][0]["id"]
+    same = c.post(f"/api/matches/{first}/scenario", json={}).json()
+    assert abs(same["model"]["lam_h"] - same["base"]["home"]) < 1e-9
+    assert same["controls"]["context"]
+
+    # the two honest answers of the model lab: calibration does not pass, the market blend does
+    gates = {
+        k: c.get("/api/lab/MLS/gates", params={"challenger": k}).json() for k in ("mls_cal", "mls_blend")
+    }
+    assert not gates["mls_cal"]["pass"] and gates["mls_blend"]["pass"], gates
+    assert c.post("/api/staking", json={}).json()["best_fraction"] == 0
+    ht = r["epl"]["inplay"]["scores"]
+    assert ht["score_and_clock"]["log_loss"] < ht["pregame_price"]["log_loss"]
+
     print("pipeline ok:", round(model, 4), "model,", round(market, 4), "market")
 
 

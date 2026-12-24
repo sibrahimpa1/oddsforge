@@ -26,7 +26,7 @@ from ..clock import desk_now
 from ..config import settings
 from ..db import KV, Bet, BetLeg, BetRequest, Match, User, hash_token, utcnow
 from ..markets.settlement import settle_leg
-from ..service import local_day, lookup_price, prediction, value_rows
+from ..service import closing_prob, local_day, lookup_price, prediction, replay_timing, value_rows
 
 
 class BetError(ValueError):
@@ -121,8 +121,10 @@ def losses_today(s: Session, user: User) -> float:
     return max(0.0, staked - returned)
 
 
-def stake_limit(user: User) -> float:
-    return round(min(settings.max_stake_abs, user.bankroll * settings.max_stake_fraction), 2)
+def stake_limit(user: User, own: float | None = None) -> float:
+    """5% of the bankroll, at most 100, or less when the player set a lower limit of their own."""
+    most = settings.max_stake_abs if own is None else min(own, settings.max_stake_abs)
+    return round(min(most, user.bankroll * settings.max_stake_fraction), 2)
 
 
 def _fingerprint(legs: list[dict], stake: float, mode: str) -> str:
@@ -177,13 +179,16 @@ def _build_bet(s: Session, user: User, legs: list[dict], stake: float, mode: str
         raise BetError("one leg per match: same-match legs are correlated and not allowed")
     if not (math.isfinite(stake) and round(stake, 2) > 0):
         raise BetError("stake must be positive")
-    limit = stake_limit(user)
+    from .. import desk  # the desk reads bets, so it is imported late
+
+    own = desk.limits(s, user)
+    if own.break_until and own.break_until > utcnow():
+        raise BetError(f"you are on a break until {own.break_until:%d %b %H:%M} UTC")
+    limit = stake_limit(user, own.max_stake)
     if stake > limit + 1e-9:
-        raise BetError(f"stake limit is {limit:.2f} (5% of bankroll, max {settings.max_stake_abs:.0f})")
-    if losses_today(s, user) + stake > settings.daily_loss_limit:
-        raise BetError(
-            f"daily loss limit of {settings.daily_loss_limit:.0f} credits reached. Take a break, it resets in 24h"
-        )
+        raise BetError(f"stake limit is {limit:.2f} (5% of bankroll, max {own.max_stake:.0f})")
+    if losses_today(s, user) + stake > own.daily_loss:
+        raise BetError(f"daily loss limit of {own.daily_loss:.0f} credits reached. It resets over 24 hours")
 
     now = desk_now(s)
     revealed = revealed_days(s, user) if mode == "replay" else set()
@@ -220,7 +225,8 @@ def _build_bet(s: Session, user: User, legs: list[dict], stake: float, mode: str
         expected = lg.get("expected_price")
         if expected is not None and q["price"] < expected - 0.005:
             raise Conflict(f"the price moved from {expected:.2f} to {q['price']:.2f}")
-        pred = prediction(s, m, mode)
+        model = desk.model_for(s, user, m.league)
+        pred = prediction(s, m, mode, model=model)
         prob = None
         if pred:
             for row in value_rows(pred, {lg["market"]: [q]}):
@@ -235,6 +241,7 @@ def _build_bet(s: Session, user: User, legs: list[dict], stake: float, mode: str
                 model_prob=prob,
             )
         )
+        bet.model = model
         bet.odds *= q["price"]
     bet.odds = round(bet.odds, 3)
     if len(evs) == len(legs):
@@ -251,6 +258,10 @@ def _settle_leg(lg: BetLeg) -> None:
     elif m.is_final:
         out = settle_leg(lg.market, lg.selection, lg.line, lg.odds, m.home_goals, m.away_goals)
         lg.result, lg.factor = out.result, out.factor
+        # a replay bet taken at the close has no later price to be compared with
+        if lg.bet.mode == "live" or replay_timing(m) == "open":
+            p = closing_prob(m, lg.market, lg.selection, lg.line)
+            lg.clv = lg.odds * p - 1 if p else None
 
 
 def _settle_bet(s: Session, bet: Bet) -> bool:
@@ -335,6 +346,8 @@ def bet_json(b: Bet) -> dict:
         "payout": b.payout,
         "profit": round(b.payout - b.stake, 2) if b.status != "open" else None,
         "model_ev": b.model_ev,
+        "model": b.model,
+        "clv": b.legs[0].clv if len(b.legs) == 1 else None,
         "placed_at": b.placed_at.isoformat(),
         "settled_at": b.settled_at.isoformat() if b.settled_at else None,
         "legs": [
@@ -359,12 +372,18 @@ def bet_json(b: Bet) -> dict:
 
 def user_stats(s: Session, user: User) -> dict:
     bets = s.scalars(select(Bet).where(Bet.user_id == user.id).order_by(Bet.placed_at)).all()
+    from .. import desk
+
+    own = desk.limits(s, user)
     out = {
         "name": user.name,
         "bankroll": user.bankroll,
         "starting_bankroll": settings.starting_bankroll,
-        "stake_limit": stake_limit(user),
-        "daily_loss_limit": settings.daily_loss_limit,
+        "stake_limit": stake_limit(user, own.max_stake),
+        "daily_loss_limit": own.daily_loss,
+        "break_until": own.break_until.isoformat() + "Z"
+        if own.break_until and own.break_until > utcnow()
+        else None,
         "lost_last_24h": round(losses_today(s, user), 2),
     }
     for mode in ("live", "replay"):
@@ -373,6 +392,7 @@ def user_stats(s: Session, user: User) -> dict:
         staked = sum(b.stake for b in settled)
         profit = sum(b.payout - b.stake for b in settled)
         evs = [b.model_ev for b in mb if b.model_ev is not None]
+        clv = [b.legs[0].clv for b in settled if len(b.legs) == 1 and b.legs[0].clv is not None]
         out[mode] = {
             "bets": len(mb),
             "open": len(mb) - len(settled),
@@ -382,6 +402,9 @@ def user_stats(s: Session, user: User) -> dict:
             "roi": profit / staked if staked else None,
             "won": sum(1 for b in settled if b.payout > b.stake),
             "avg_model_ev": sum(evs) / len(evs) if evs else None,
+            "clv": {"n": len(clv), "mean": sum(clv) / len(clv), "beat": sum(c > 0 for c in clv) / len(clv)}
+            if clv
+            else None,
         }
     cum, curve = 0.0, []
     for b in sorted([b for b in bets if b.settled_at], key=lambda b: b.settled_at):

@@ -23,17 +23,18 @@ from sqlalchemy.orm import Session
 from .db import KV, Match, OddsQuote, Prediction
 from .markets.derive import asian_breakdown, effective_prob, ev_from_breakdown, market_ladder, total_breakdown
 from .markets.odds import devig, kelly_fraction, overround
+from .model.calibrate import Calibration, pool
 from .model.context import build_context
-from .model.dixon_coles import score_matrix
+from .model.dixon_coles import lambdas_from_1x2, score_matrix
 from .model.engine import ContextModel, LiveModel, load_frame
 from .model.lineup import apply_absences, team_player_values
 from .model.ratings import Ratings
+from .registry import DEFAULT_MODEL as MODEL_FOR
 from .teams import get_team
 
 MIN_EDGE = 0.03
 MAX_EDGE = 0.25
 REPLAY_BOOKS = ["avg", "pinnacle", "bet365", "best"]  # a typical book first; "best" is line shopping
-MODEL_FOR = {"MLS": "mls_v1", "EPL": "epl_v1"}
 
 
 def team_label(team_id: str) -> dict:
@@ -53,6 +54,10 @@ def local_day(m: Match) -> str:
 # ---------------------------------------------------------------- live model
 
 
+def _ratings(r: dict, as_of: datetime) -> Ratings:
+    return Ratings(as_of, r["mu"], r["home"], r["attack"], r["defence"], r.get("n_obs", {}))
+
+
 @functools.lru_cache(maxsize=4)
 def _live_model_cached(league: str, stamp: str) -> LiveModel | None:
     from .db import session
@@ -62,40 +67,96 @@ def _live_model_cached(league: str, stamp: str) -> LiveModel | None:
     if kv is None:
         return None
     v = kv.value
-    r = v["ratings"]
-    ratings = Ratings(
-        as_of=datetime.fromisoformat(v["as_of"]),
-        mu=r["mu"],
-        home=r["home"],
-        attack=r["attack"],
-        defence=r["defence"],
-        n_obs=r.get("n_obs", {}),
-    )
-    cm = None
-    if v.get("context_model"):
-        cm = ContextModel()
-        cm.booster = lgb.Booster(model_str=v["context_model"])
-    ctx = build_context(load_frame(league)).set_index("id") if cm is not None else None
-    return LiveModel(league, ratings, cm, v["rho"], ctx, ratings.as_of)
+    as_of = datetime.fromisoformat(v["as_of"])
+    cm = _booster(v["context_model"]) if v.get("context_model") else None
+    lm = LiveModel(league, _ratings(v["ratings"], as_of), cm, v["rho"], context_frame(league, stamp), as_of)
+    lm.variants = v.get("variants", {})
+    return lm
+
+
+def _booster(text: str) -> ContextModel:
+    cm = ContextModel()
+    cm.booster = lgb.Booster(model_str=text)
+    return cm
+
+
+@functools.lru_cache(maxsize=2)
+def context_frame(league: str, stamp: str) -> pd.DataFrame:
+    return build_context(load_frame(league)).set_index("id")
+
+
+@functools.lru_cache(maxsize=32)
+def _season_context(key: str, stamp: str) -> ContextModel | None:
+    from .db import session
+
+    with session() as s:
+        kv = s.get(KV, key)
+    return _booster(kv.value["model"]) if kv and kv.value.get("model") else None
+
+
+def data_stamp(s: Session, league: str) -> str:
+    """Changes whenever the model is refitted or fixtures are added; part of every cache key."""
+    kv = s.get(KV, f"live_model:{league}")
+    n, last = s.execute(select(func.count(), func.max(Match.id)).where(Match.league == league)).one()
+    return f"{kv.updated_at.isoformat() if kv else '-'}|{n}|{last}"
+
+
+def season_context(s: Session, m: Match) -> ContextModel | None:
+    """The context model that priced this match's season in the walk-forward run."""
+    key = f"context:{m.league}:{m.season}"
+    kv = s.get(KV, key)
+    return _season_context(key, kv.updated_at.isoformat()) if kv else None
 
 
 def live_model(s: Session, league: str = "MLS") -> LiveModel | None:
     kv = s.get(KV, f"live_model:{league}")
     if kv is None:
         return None
-    # new fixtures change the context features, so they are part of the cache key
-    fixtures = s.execute(
-        select(func.count(), func.max(Match.id)).where(Match.league == league)
-    ).one()
-    return _live_model_cached(league, f"{kv.updated_at.isoformat()}|{fixtures[0]}|{fixtures[1]}")
+    return _live_model_cached(league, data_stamp(s, league))
 
 
 # ---------------------------------------------------------------- prices
 
 
+def replay_timing(m: Match) -> str:
+    """Replay bets are taken at the opening price where one exists (EPL), otherwise at the close."""
+    return "open" if any(q.timing == "open" and q.market == "1x2" for q in m.odds) else "close"
+
+
+def closing_prob(m: Match, market: str, selection: str, line: float | None) -> float | None:
+    """No-vig closing probability: Pinnacle's close, or for live bets the last price before kickoff."""
+    pool_ = [q for q in m.odds if q.market == market and (q.line == line or market == "1x2")]
+    q = next((q for q in pool_ if q.timing == "close" and q.book == "pinnacle"), None)
+    if q is None:
+        snaps = [q for q in pool_ if q.timing == "snapshot" and q.captured_at and q.captured_at <= m.kickoff]
+        q = max(snaps, key=lambda q: q.captured_at, default=None)
+    if q is None:
+        return None
+    prices = [q.price_a, q.price_b, q.price_c] if market == "1x2" else [q.price_a, q.price_b]
+    if any(p is None or p <= 1 for p in prices):
+        return None
+    names = {"1x2": ("home", "draw", "away"), "ah": ("home", "away"), "ou": ("over", "under")}[market]
+    return devig(prices)[names.index(selection)]
+
+
+def market_view(m: Match, mode: str, rho: float) -> dict | None:
+    """The bookmaker's price read as expected goals."""
+    fair = {r["selection"]: r["fair_prob"] for r in _real_board(m, mode)["1x2"]}
+    if len(fair) < 3:
+        return None
+    total = sum(fair.values())  # live prices can come from different books
+    lh, la = _implied(round(fair["home"] / total, 6), round(fair["away"] / total, 6), round(rho, 4))
+    return {"home": lh, "away": la, "p": {k: v / total for k, v in fair.items()}}
+
+
+@functools.lru_cache(maxsize=4096)
+def _implied(p_home: float, p_away: float, rho: float) -> tuple[float, float]:
+    return lambdas_from_1x2(p_home, p_away, rho)
+
+
 def _latest_quotes(m: Match, mode: str) -> list[OddsQuote]:
     if mode == "replay":
-        return [q for q in m.odds if q.timing == "close"]
+        return [q for q in m.odds if q.timing == replay_timing(m)]
     snaps = [q for q in m.odds if q.timing == "snapshot"]
     latest: dict[tuple, OddsQuote] = {}
     for q in snaps:
@@ -108,13 +169,12 @@ def _latest_quotes(m: Match, mode: str) -> list[OddsQuote]:
 HOUSE_MARGIN = 0.05
 
 
-def _house_prices(s: Session, m: Match, mode: str, board: dict) -> None:
+def _house_prices(pred: dict | None, board: dict) -> None:
     """Fill markets that have no real bookmaker price with the OddsForge house book: the model's
     own fair price with a 5% margin. Labelled everywhere as "house"; never counts as value."""
     missing = [k for k, v in board.items() if not v]
     if not missing:
         return
-    pred = prediction(s, m, mode)
     if pred is None:
         return
     lad = pred["ladder"]
@@ -174,7 +234,8 @@ def price_board(m: Match, mode: str, s: Session | None = None) -> dict:
     no real price get house prices."""
     board = _real_board(m, mode)
     if s is not None:
-        _house_prices(s, m, mode, board)
+        # always the default model, so switching models never moves the house book
+        _house_prices(prediction(s, m, mode), board)
     return board
 
 
@@ -234,61 +295,88 @@ def lookup_price(
 # ---------------------------------------------------------------- predictions
 
 
-def prediction(s: Session, m: Match, mode: str, absent: list[str] | None = None) -> dict | None:
-    absent = absent or []
-    lineup = None
-    context = {}
+def rates(s: Session, m: Match, mode: str, model: str | None = None) -> dict | None:
+    """Expected goals for one match from one model, before any what-if."""
+    model = model or MODEL_FOR[m.league]
     if mode == "live":
         lm = live_model(s, m.league)
         if lm is None:
             return None
+        v = lm.variants.get(model, {})
         p = lm.predict(m.id, m.home_id, m.away_id)
-        lh, la, rho, base_lh, base_la, context = (
-            p["lh"],
-            p["la"],
-            p["rho"],
-            p["base_lh"],
-            p["base_la"],
-            p["context"],
-        )
-        as_of = lm.as_of
-        if absent:
-            hv, av = team_player_values(m.home_id), team_player_values(m.away_id)
-            ho = [x for x in hv if x.player_id in absent]
-            ao = [x for x in av if x.player_id in absent]
-            lh, la, lineup = apply_absences(lh, la, ho, ao)
-            lineup["absent"] = [x.name for x in ho + ao]
-        model_name = f"live:{m.league}"
-    else:
-        pr = s.scalar(
-            select(Prediction).where(Prediction.match_id == m.id, Prediction.model == MODEL_FOR[m.league])
-        )
-        if pr is None:
-            return None
-        lh, la, rho, base_lh, base_la, as_of = (
-            pr.lam_h,
-            pr.lam_a,
-            pr.rho,
-            pr.base_lam_h,
-            pr.base_lam_a,
-            pr.as_of,
-        )
-        model_name = pr.model
-    mat = score_matrix(lh, la, rho)
-    ladder = market_ladder(mat)
+        rho, ctx = v.get("rho", p["rho"]), p["context"]
+        lh, la, blh, bla, home_adv = p["lh"], p["la"], p["base_lh"], p["base_la"], lm.ratings.home
+        if model == "mls_xg":
+            lh, la, ctx = blh, bla, {}
+        elif model == "mls_goals" and "ratings" in v:
+            r = _ratings(v["ratings"], lm.as_of)
+            blh, bla = r.lambdas(m.home_id, m.away_id)
+            lh, la, ctx, home_adv = blh, bla, {}, r.home
+        out = {"base_lh": blh, "base_la": bla, "context": ctx, "home_adv": home_adv, "as_of": lm.as_of}
+        if model == "mls_cal" and "calibration" in v:
+            lh, la = (float(x) for x in Calibration(**v["calibration"]).apply(lh, la))
+        elif model == "mls_blend" and "weight" in v:
+            mv = market_view(m, mode, rho)
+            if mv:
+                lh, la = (float(x) for x in pool(lh, la, mv["home"], mv["away"], v["weight"]))
+        return {**out, "lh": lh, "la": la, "rho": rho, "model": model}
+    pr = s.scalar(select(Prediction).where(Prediction.match_id == m.id, Prediction.model == model))
+    if pr is None:
+        return None
     return {
-        "model": model_name,
-        "as_of": as_of.isoformat(),
-        "lam_h": lh,
-        "lam_a": la,
-        "rho": rho,
-        "base_lam_h": base_lh,
-        "base_lam_a": base_la,
-        "ladder": ladder,
-        "context": context,
+        "lh": pr.lam_h,
+        "la": pr.lam_a,
+        "rho": pr.rho,
+        "base_lh": pr.base_lam_h,
+        "base_la": pr.base_lam_a,
+        "home_adv": (pr.features or {}).get("home_adv"),
+        "context": {},
+        "as_of": pr.as_of,
+        "model": pr.model,
+    }
+
+
+@functools.lru_cache(maxsize=4096)
+def ladder(lh: float, la: float, rho: float) -> tuple[np.ndarray, dict]:
+    mat = score_matrix(lh, la, rho)
+    mat.setflags(write=False)
+    return mat, market_ladder(mat)
+
+
+def as_prediction(r: dict, lineup: dict | None = None) -> dict:
+    mat, lad = ladder(r["lh"], r["la"], r["rho"])
+    return {
+        "model": r["model"],
+        "as_of": r["as_of"].isoformat(),
+        "lam_h": r["lh"],
+        "lam_a": r["la"],
+        "rho": r["rho"],
+        "base_lam_h": r["base_lh"],
+        "base_lam_a": r["base_la"],
+        "ladder": lad,
+        "context": r["context"],
         "lineup": lineup,
         "_matrix": mat,
     }
+
+
+def absences(m: Match, absent: list[str], lh: float, la: float) -> tuple[float, float, dict]:
+    ho = [x for x in team_player_values(m.home_id) if x.player_id in absent]
+    ao = [x for x in team_player_values(m.away_id) if x.player_id in absent]
+    lh, la, lineup = apply_absences(lh, la, ho, ao)
+    return lh, la, {**lineup, "absent": [x.name for x in ho + ao]}
+
+
+def prediction(
+    s: Session, m: Match, mode: str, absent: list[str] | None = None, model: str | None = None
+) -> dict | None:
+    r = rates(s, m, mode, model)
+    if r is None:
+        return None
+    lineup = None
+    if absent and mode == "live":
+        r["lh"], r["la"], lineup = absences(m, absent, r["lh"], r["la"])
+    return as_prediction(r, lineup)
 
 
 def value_rows(pred: dict, board: dict) -> list[dict]:
@@ -410,9 +498,7 @@ def h2h(s: Session, m: Match, n: int = 6) -> list[dict]:
 def shown_results(s: Session, m: Match) -> set[int]:
     """Matches whose scores the match page gives away as form or head to head."""
     out: set[int] = set()
-    q = select(Match.id).where(
-        Match.league == m.league, Match.kickoff < m.kickoff, Match.status == "final"
-    )
+    q = select(Match.id).where(Match.league == m.league, Match.kickoff < m.kickoff, Match.status == "final")
     for team in (m.home_id, m.away_id):
         out |= set(
             s.scalars(
@@ -473,7 +559,3 @@ def ratings_table(s: Session, league: str = "MLS") -> list[dict]:
             }
         )
     return rows
-
-
-def frame_to_records(df: pd.DataFrame) -> list[dict]:
-    return df.replace({np.nan: None}).to_dict("records")

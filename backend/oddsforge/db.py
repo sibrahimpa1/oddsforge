@@ -59,6 +59,9 @@ class Match(Base):
     venue: Mapped[str] = mapped_column(String(128), default="")
     espn_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     asa_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    ht_home: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ht_away: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    events: Mapped[list | None] = mapped_column(JSON, nullable=True)  # goals and red cards with minutes
     odds: Mapped[list[OddsQuote]] = relationship(back_populates="match", cascade="all, delete-orphan")
     __table_args__ = (UniqueConstraint("league", "kickoff", "home_id", "away_id"),)
 
@@ -146,6 +149,7 @@ class Bet(Base):
     )  # open | won | lost | void | half_won | half_lost | settled
     payout: Mapped[float] = mapped_column(Float, default=0.0)
     model_ev: Mapped[float | None] = mapped_column(Float, nullable=True)
+    model: Mapped[str | None] = mapped_column(String(32), nullable=True)  # the player's model at placement
     placed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     settled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     user: Mapped[User] = relationship(back_populates="bets")
@@ -164,6 +168,7 @@ class BetLeg(Base):
     model_prob: Mapped[float | None] = mapped_column(Float, nullable=True)
     result: Mapped[str | None] = mapped_column(String(12), nullable=True)  # won|lost|void|half_won|half_lost
     factor: Mapped[float | None] = mapped_column(Float, nullable=True)  # payout multiplier for this leg
+    clv: Mapped[float | None] = mapped_column(Float, nullable=True)  # closing-line value, set at settlement
     bet: Mapped[Bet] = relationship(back_populates="legs")
     match: Mapped[Match] = relationship()
 
@@ -178,6 +183,48 @@ class BetRequest(Base):
     fingerprint: Mapped[str] = mapped_column(String(64))
     bet_id: Mapped[int] = mapped_column(ForeignKey("bets.id"))
     __table_args__ = (UniqueConstraint("user_id", "key"),)
+
+
+class Scenario(Base):
+    """A what-if a player saved for one match. `blind` means the result was still hidden from them."""
+
+    __tablename__ = "scenarios"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), index=True)
+    name: Mapped[str] = mapped_column(String(48))
+    model: Mapped[str] = mapped_column(String(32))
+    inputs: Mapped[dict] = mapped_column(JSON)
+    result: Mapped[dict] = mapped_column(JSON)  # xG and 1X2 of the scenario and of the plain model
+    blind: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    match: Mapped[Match] = relationship()
+
+
+class ModelChange(Base):
+    """Append-only log of a player's model per league. The newest row is the model in use."""
+
+    __tablename__ = "model_changes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    league: Mapped[str] = mapped_column(String(16))
+    action: Mapped[str] = mapped_column(String(12))  # promote | rollback
+    model: Mapped[str] = mapped_column(String(32))
+    previous: Mapped[str] = mapped_column(String(32))
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PlayerLimits(Base):
+    """Limits a player set for themselves. Tightening is immediate, loosening waits in `pending`."""
+
+    __tablename__ = "player_limits"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    daily_loss: Mapped[float] = mapped_column(Float)
+    max_stake: Mapped[float] = mapped_column(Float)
+    pending: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    pending_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    break_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class KV(Base):

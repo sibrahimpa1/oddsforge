@@ -23,7 +23,9 @@ from sqlalchemy import delete, func, select
 
 from ..config import settings
 from ..db import KV, Match, OddsQuote, Prediction, session
+from ..inplay import evaluate as evaluate_inplay
 from ..markets.odds import devig
+from ..model.calibrate import blend_walk_forward, calibrate_walk_forward, fit_calibration
 from ..model.dixon_coles import fit_rho, lambdas_from_1x2, outcome_probs, score_matrix
 from ..model.engine import EngineConfig, build_live_model, load_frame, walk_forward
 from ..model.ratings import RatingParams, fit_ratings
@@ -142,7 +144,7 @@ def _store_predictions(model: str, wf: pd.DataFrame) -> None:
                     p_home=float(r.p_home),
                     p_draw=float(r.p_draw),
                     p_away=float(r.p_away),
-                    features={},
+                    features={"home_adv": float(r.home_adv)},
                 )
             )
         s.commit()
@@ -177,12 +179,26 @@ def run_mls() -> dict:
         "xg_blend": EngineConfig(params=params, use_context=False),
         "xg_blend_context": EngineConfig(params=params, use_context=True),
     }
-    wfs = {k: walk_forward(v, start, df=df) for k, v in variants.items()}
+    season_models: dict = {}
+    wfs = {
+        k: walk_forward(v, start, df=df, keep=season_models if v.use_context else None)
+        for k, v in variants.items()
+    }
     final = wfs["xg_blend_context"]
+    wfs["xg_blend_context_calibrated"] = calibrate_walk_forward(final)
     _store_predictions("mls_v1", final)
+    _store_predictions("mls_goals", wfs["goals_only"])
+    _store_predictions("mls_xg", wfs["xg_blend"])
+    _store_predictions("mls_cal", wfs["xg_blend_context_calibrated"])
+    for season, (cm, _rho) in season_models.items():  # so a what-if on an old match stays point-in-time
+        _save_kv(f"context:MLS:{season}", {"model": cm.booster.model_to_string() if cm else None})
 
     pin = _market_probs(q, "pinnacle", "close")
     avg = _market_probs(q, "avg", "close")
+    # the blend sees the price a player gets in replay (market average close), never a later one
+    wfs["blend_with_market"], blend_w = blend_walk_forward(final, avg)
+    _store_predictions("mls_blend", wfs["blend_with_market"])
+    _save_kv("blend_weights:MLS", blend_w)
     test_ids = set(final[(final.season >= MLS_TEST_FROM) & final.hg.notna()].id)
     common = sorted(test_ids & set(pin))  # same games for every row of the comparison table
 
@@ -262,7 +278,22 @@ def run_mls() -> dict:
 
     # live model for upcoming fixtures (stage 2 + rho trained on all OOS predictions)
     live = build_live_model("MLS", params, final[final.hg.notna()])
-    _persist_live("MLS", live, params)
+    done = final[final.hg.notna()]
+    cal = fit_calibration(done.lh, done.la, done.hg, done.ag)
+    clh, cla = cal.apply(done.lh, done.la)
+    goals_wf, xg_wf = (wfs[k][wfs[k].hg.notna()] for k in ("goals_only", "xg_blend"))
+    goals_live = build_live_model("MLS", variants["goals_only"].params, goals_wf, use_context=False)
+    _persist_live(
+        "MLS",
+        live,
+        params,
+        {
+            "mls_goals": {"ratings": _ratings_json(goals_live.ratings), "rho": goals_live.rho},
+            "mls_xg": {"rho": fit_rho(xg_wf.lh, xg_wf.la, xg_wf.hg, xg_wf.ag)},
+            "mls_blend": {"weight": blend_w["latest"]},
+            "mls_cal": {"calibration": cal.to_dict(), "rho": fit_rho(clh, cla, done.hg, done.ag)},
+        },
+    )
 
     return {
         "params": params.__dict__,
@@ -271,6 +302,7 @@ def run_mls() -> dict:
         "n_test": int(len(test)),
         "n_compare": len(common),
         "models": models,
+        "blend_weights": blend_w,
         "calibration": calibration,
         "goals": goals_err,
         "betting": betting,
@@ -319,11 +351,31 @@ def run_epl() -> dict:
     test = wf[wf.season >= EPL_TEST_FROM]
     blend = pooled(test, w_best)
     _store_predictions("epl_v1", wf)
+    calibrated = calibrate_walk_forward(wf)
+    _store_predictions("epl_cal", calibrated)
+    avg_open = {**pin_open, **_market_probs(q, "avg", "open")}
+    blended, epl_blend_w = blend_walk_forward(wf.drop(columns=["mlh", "mla"]), avg_open)
+    _store_predictions("epl_blend", blended)
+    _save_kv("blend_weights:EPL", epl_blend_w)
+    with session() as s:
+        ht = {
+            i: (h, a)
+            for i, h, a in s.execute(
+                select(Match.id, Match.ht_home, Match.ht_away).where(Match.league == "EPL")
+            )
+        }
+    wf_ht = wf.assign(ht_h=[ht[i][0] for i in wf.id], ht_a=[ht[i][1] for i in wf.id]).astype(
+        {"ht_h": float, "ht_a": float}
+    )
+    inplay, profiles = evaluate_inplay(wf_ht, EPL_TEST_FROM)
+    _save_kv("inplay_profiles", profiles)
 
     common = [i for i in test.id if i in pin_close]
     t2 = test.set_index("id").loc[common].reset_index()
     models = {
         "model_goals_dixon_coles": _eval(t2),
+        "model_calibrated": _eval(calibrated.set_index("id").loc[common].reset_index()),
+        "blend_with_market": _eval(blended.set_index("id").loc[common].reset_index()),
         f"pooled_with_open_market_w{w_best}": _eval(blend.set_index("id").loc[common].reset_index()),
         "market_pinnacle_open": _eval(t2, np.array([pin_open[i] for i in common])),
         "market_pinnacle_close": _eval(t2, np.array([pin_close[i] for i in common])),
@@ -344,6 +396,7 @@ def run_epl() -> dict:
     return {
         "params": params.__dict__,
         "tuning": {"period": EPL_TUNE, "top": grid[:5]},
+        "blend_weights": epl_blend_w,
         "pool_weight_model": w_best,
         "pool_weight_scores": {str(k): v for k, v in w_scores.items()},
         "test_period": f"{EPL_TEST_FROM} to {test.season.max()}",
@@ -351,22 +404,22 @@ def run_epl() -> dict:
         "models": models,
         "betting": betting,
         "rho": rho,
+        "inplay": inplay,
     }
 
 
-def _persist_live(league: str, live, params: RatingParams) -> None:
+def _ratings_json(r) -> dict:
+    return {"mu": r.mu, "home": r.home, "attack": r.attack, "defence": r.defence, "n_obs": r.n_obs}
+
+
+def _persist_live(league: str, live, params: RatingParams, variants: dict | None = None) -> None:
     payload = {
         "league": league,
         "as_of": live.as_of.isoformat(),
         "params": params.__dict__,
         "rho": live.rho,
-        "ratings": {
-            "mu": live.ratings.mu,
-            "home": live.ratings.home,
-            "attack": live.ratings.attack,
-            "defence": live.ratings.defence,
-            "n_obs": live.ratings.n_obs,
-        },
+        "ratings": _ratings_json(live.ratings),
+        "variants": variants or {},
         "context_model": live.context.booster.model_to_string()
         if live.context and live.context.booster
         else None,

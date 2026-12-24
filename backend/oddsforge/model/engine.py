@@ -137,8 +137,13 @@ def _arrays(df: pd.DataFrame):
 
 
 def walk_forward(
-    cfg: EngineConfig, start: datetime, end: datetime | None = None, df: pd.DataFrame | None = None
+    cfg: EngineConfig,
+    start: datetime,
+    end: datetime | None = None,
+    df: pd.DataFrame | None = None,
+    keep: dict | None = None,
 ) -> pd.DataFrame:
+    """`keep`, when given, collects the context model and rho that each season was predicted with."""
     df = load_frame(cfg.league) if df is None else df
     played = df[df["hg"].notna()].reset_index(drop=True)
     ctx = build_context(df).set_index("id") if cfg.use_context else None
@@ -183,6 +188,7 @@ def walk_forward(
                         "lh": lh,
                         "la": la,
                         "rho": rho,
+                        "home_adv": prev.home,
                         "p_home": ph,
                         "p_draw": pd_,
                         "p_away": pa,
@@ -194,6 +200,8 @@ def walk_forward(
                     }
                 )
         t = t_next
+    if keep is not None:
+        keep.update(season_models)
     res = pd.DataFrame(out)
     assert (pd.to_datetime(res["as_of"]) <= pd.to_datetime(res["kickoff"])).all(), "look-ahead detected"
     return res
@@ -224,6 +232,7 @@ class LiveModel:
     rho: float
     ctx_frame: pd.DataFrame | None
     as_of: datetime
+    variants: dict = field(default_factory=dict)  # what the other models change, see service.rates
 
     def base(self, home: str, away: str) -> tuple[float, float]:
         return self.ratings.lambdas(home, away)
